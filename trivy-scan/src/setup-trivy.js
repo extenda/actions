@@ -4,21 +4,7 @@ import * as core from '@actions/core';
 
 import { loadTool } from '../../utils/src/index.js';
 
-const determineVersion = async (providedVersion) => {
-  const gitTag = providedVersion.startsWith('v')
-    ? providedVersion
-    : `v${providedVersion}`;
-  const response = await fetch(
-    `https://api.github.com/repos/aquasecurity/trivy/releases/tags/${gitTag}`,
-  );
-  if (!response.ok) {
-    throw new Error(
-      `Invalid Trivy version: ${providedVersion}. Response: ${response.status} ${response.statusText}`,
-    );
-  }
-  const data = await response.json();
-  return data.tag_name.replace(/^v/, '');
-};
+const normalizeVersion = (providedVersion) => providedVersion.replace(/^v/, '');
 
 /**
  * Setup Trivy by downloading the specified version and returning the path to the binary.
@@ -26,15 +12,25 @@ const determineVersion = async (providedVersion) => {
  * @return {Promise<string>} the path to the Trivy binary
  */
 export default async function setupTrivy(version) {
-  const trivyVersion = await determineVersion(version);
+  const trivyVersion = normalizeVersion(version);
   const windows = os.platform() === 'win32';
 
   core.info(`Install trivy ${trivyVersion}...`);
 
-  return loadTool({
-    tool: 'trivy',
-    binary: windows ? 'trivy.exe' : 'trivy',
-    version: trivyVersion,
-    downloadUrl: `https://github.com/aquasecurity/trivy/releases/download/v${trivyVersion}/trivy_${trivyVersion}_${windows ? 'windows-64bit.zip' : 'Linux-64bit.tar.gz'}`,
-  });
+  try {
+    return await loadTool({
+      tool: 'trivy',
+      binary: windows ? 'trivy.exe' : 'trivy',
+      version: trivyVersion,
+      downloadUrl: `https://github.com/aquasecurity/trivy/releases/download/v${trivyVersion}/trivy_${trivyVersion}_${windows ? 'windows-64bit.zip' : 'Linux-64bit.tar.gz'}`,
+    });
+  } catch (error) {
+    // Avoid the GitHub API (rate limited when unauthenticated): a 404 on download means no such release.
+    if (error?.httpStatusCode === 404) {
+      throw new Error(`Invalid Trivy version: ${version}. No release found.`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
 }

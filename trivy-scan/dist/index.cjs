@@ -105365,30 +105365,27 @@ __name(authenticateDocker, "authenticateDocker");
 
 // trivy-scan/src/setup-trivy.js
 var import_node_os4 = __toESM(require("node:os"), 1);
-var determineVersion = /* @__PURE__ */ __name(async (providedVersion) => {
-  const gitTag = providedVersion.startsWith("v") ? providedVersion : `v${providedVersion}`;
-  const response = await fetch(
-    `https://api.github.com/repos/aquasecurity/trivy/releases/tags/${gitTag}`
-  );
-  if (!response.ok) {
-    throw new Error(
-      `Invalid Trivy version: ${providedVersion}. Response: ${response.status} ${response.statusText}`
-    );
-  }
-  const data = await response.json();
-  return data.tag_name.replace(/^v/, "");
-}, "determineVersion");
+var normalizeVersion = /* @__PURE__ */ __name((providedVersion) => providedVersion.replace(/^v/, ""), "normalizeVersion");
 async function setupTrivy(version3) {
-  const trivyVersion = await determineVersion(version3);
+  const trivyVersion = normalizeVersion(version3);
   const windows = import_node_os4.default.platform() === "win32";
   info(`Install trivy ${trivyVersion}...`);
-  return loadTool({
-    tool: "trivy",
-    binary: windows ? "trivy.exe" : "trivy",
-    version: trivyVersion,
-    downloadUrl: `https://github.com/aquasecurity/trivy/releases/download/v${trivyVersion}/trivy_${trivyVersion}_${windows ?
-    "windows-64bit.zip" : "Linux-64bit.tar.gz"}`
-  });
+  try {
+    return await loadTool({
+      tool: "trivy",
+      binary: windows ? "trivy.exe" : "trivy",
+      version: trivyVersion,
+      downloadUrl: `https://github.com/aquasecurity/trivy/releases/download/v${trivyVersion}/trivy_${trivyVersion}_${windows ?
+      "windows-64bit.zip" : "Linux-64bit.tar.gz"}`
+    });
+  } catch (error2) {
+    if (error2?.httpStatusCode === 404) {
+      throw new Error(`Invalid Trivy version: ${version3}. No release found.`, {
+        cause: error2
+      });
+    }
+    throw error2;
+  }
 }
 __name(setupTrivy, "setupTrivy");
 
@@ -105771,22 +105768,14 @@ var upload = /* @__PURE__ */ __name(async (uri, sbom) => {
     throw error2;
   });
 }, "upload");
-var uploadForDigest = /* @__PURE__ */ __name((digests, sbom, cosignFn) => {
-  const uploads = [];
-  uploads.push(
-    upload(digests.manifestSha, sbom).then(
-      () => cosignFn(digests.manifestSha, sbom)
-    )
-  );
+var uploadForDigest = /* @__PURE__ */ __name(async (digests, sbom, cosignFn) => {
+  await upload(digests.manifestSha, sbom);
+  await cosignFn(digests.manifestSha, sbom);
   if (digests.isMultiArch) {
     info(`Multi-arch detected: linking [${sbom}] to Index SHA as well.`);
-    uploads.push(
-      upload(digests.indexSha, sbom).then(
-        () => cosignFn(digests.indexSha, sbom)
-      )
-    );
+    await upload(digests.indexSha, sbom);
+    await cosignFn(digests.indexSha, sbom);
   }
-  return uploads;
 }, "uploadForDigest");
 async function uploadSbom(image, { spdx, cdx }, attestationKeyUri) {
   startGroup(`Uploading SBOMs for ${image}`);
@@ -105799,12 +105788,8 @@ async function uploadSbom(image, { spdx, cdx }, attestationKeyUri) {
     }, "cosignFn");
   }
   const digests = await resolveImageDigests(image);
-  await Promise.all([
-    // Upload SPDX for legal compliance use cases
-    ...uploadForDigest(digests, spdx, cosignFn),
-    // Upload CycloneDX for vulnerability management use cases
-    ...uploadForDigest(digests, cdx, cosignFn)
-  ]);
+  await uploadForDigest(digests, spdx, cosignFn);
+  await uploadForDigest(digests, cdx, cosignFn);
   endGroup();
 }
 __name(uploadSbom, "uploadSbom");
