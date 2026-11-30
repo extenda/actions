@@ -303,3 +303,43 @@ test('It rethrows upload errors', async () => {
   );
   expect(exec).not.toHaveBeenCalled();
 });
+
+test('It runs uploads and attestations strictly sequentially', async () => {
+  resolveImageDigests.mockResolvedValueOnce({
+    indexSha: 'img@sha256:index',
+    manifestSha: 'img@sha256:manifest',
+    isMultiArch: true,
+  });
+  const events = [];
+  let running = 0;
+  const track = (name) => async () => {
+    running += 1;
+    expect(running).toBe(1);
+    events.push(name);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running -= 1;
+  };
+  execGcloud.mockImplementation((args) =>
+    track(`load ${args[3]} ${args[4]}`)(),
+  );
+  exec.mockImplementation((_bin, args) =>
+    track(`attest ${args[6]} ${args[args.length - 1]}`)(),
+  );
+
+  await uploadSbom(
+    'img:1',
+    { spdx: 'spdx.json', cdx: 'cdx.json' },
+    'gcpkms://projects/test/locations/global/keyRings/ci/cryptoKeys/sbom',
+  );
+
+  expect(events).toEqual([
+    'load --source=spdx.json --uri=img@sha256:manifest',
+    'attest spdx.json img@sha256:manifest',
+    'load --source=spdx.json --uri=img@sha256:index',
+    'attest spdx.json img@sha256:index',
+    'load --source=cdx.json --uri=img@sha256:manifest',
+    'attest cdx.json img@sha256:manifest',
+    'load --source=cdx.json --uri=img@sha256:index',
+    'attest cdx.json img@sha256:index',
+  ]);
+});

@@ -67,26 +67,17 @@ const upload = async (uri, sbom) => {
     });
 };
 
-const uploadForDigest = (digests, sbom, cosignFn) => {
-  const uploads = [];
-
+const uploadForDigest = async (digests, sbom, cosignFn) => {
   // Always upload the specific platform manifest (the artifact)
-  uploads.push(
-    upload(digests.manifestSha, sbom).then(() =>
-      cosignFn(digests.manifestSha, sbom),
-    ),
-  );
+  await upload(digests.manifestSha, sbom);
+  await cosignFn(digests.manifestSha, sbom);
 
   if (digests.isMultiArch) {
     // For multi-arch images, also link the SBOM to the index list (the product).
     core.info(`Multi-arch detected: linking [${sbom}] to Index SHA as well.`);
-    uploads.push(
-      upload(digests.indexSha, sbom).then(() =>
-        cosignFn(digests.indexSha, sbom),
-      ),
-    );
+    await upload(digests.indexSha, sbom);
+    await cosignFn(digests.indexSha, sbom);
   }
-  return uploads;
 };
 
 /**
@@ -114,11 +105,11 @@ export default async function uploadSbom(
   }
 
   const digests = await resolveImageDigests(image);
-  await Promise.all([
-    // Upload SPDX for legal compliance use cases
-    ...uploadForDigest(digests, spdx, cosignFn),
-    // Upload CycloneDX for vulnerability management use cases
-    ...uploadForDigest(digests, cdx, cosignFn),
-  ]);
+  // Run strictly sequentially: gcloud (SQLite credential DBs) and cosign (~/.sigstore TUF cache)
+  // are not safe to run concurrently on the same runner.
+  // Upload SPDX for legal compliance use cases
+  await uploadForDigest(digests, spdx, cosignFn);
+  // Upload CycloneDX for vulnerability management use cases
+  await uploadForDigest(digests, cdx, cosignFn);
   core.endGroup();
 }
