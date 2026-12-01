@@ -35,6 +35,8 @@ const condition = (active) => [
  * - `traffic` maps revision to percent in spec.traffic and status.traffic.
  *   `latestTarget` adds the `latestRevision: true` 0% target that the deploy
  *   manifest writes, resolved to the latest created revision.
+ *   `latestOmitsPercent` drops the `percent` key from that entry, as real
+ *   Cloud Run does.
  * - `revisions` is the list of [name, creationTimestamp]. The last one is the
  *   latest created revision, unless `latestCreated` says otherwise.
  * - A revision is Active while a traffic target references it, and for
@@ -48,6 +50,7 @@ const world = ({
   traffic,
   revisions,
   latestTarget = false,
+  latestOmitsPercent = false,
   latestCreated = revisions[revisions.length - 1][0],
   retirePolls = 2,
   extraStatusTraffic = [],
@@ -73,9 +76,11 @@ const world = ({
         percent,
       }));
       if (state.latestTarget) {
+        // Real Cloud Run resolves revisionName on the latestRevision entry
+        // and omits percent when it is 0.
         entries.push({
           revisionName: state.latestCreated,
-          percent: 0,
+          ...(latestOmitsPercent ? {} : { percent: 0 }),
           latestRevision: true,
         });
       }
@@ -235,6 +240,37 @@ describe('supersedeCanary (end to end with fake gcloud and API)', () => {
     );
     expect(core.warning).toHaveBeenCalledWith(
       'New deploy supersedes the canary in progress: cancelling svc-2, keeping stable revision svc-1',
+    );
+  });
+
+  it('latestRevision entry without a percent key (real Cloud Run shape): still rolls back, waits, no timeout and no delete', async () => {
+    const state = world({
+      traffic: { 'svc-1': 100 },
+      latestTarget: true,
+      latestOmitsPercent: true,
+      revisions: twoRevisions,
+    });
+    apiCancels(record);
+
+    expect(await run()).toBe('svc-1');
+
+    expect(execGcloud).toHaveBeenCalledWith(
+      expect.arrayContaining(['--to-revisions=svc-1=100']),
+      'gcloud',
+      true,
+      true,
+    );
+    expect(state.traffic).toEqual({ 'svc-1': 100 });
+    expect(state.latestTarget).toBe(false);
+    expect(state.isActive('svc-2')).toBe(false);
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    expect(calls).toContain('api cancel');
+    expect(calls).toContain('run services update-traffic');
+    expect(calls).not.toContain('run revisions delete');
+    expect(core.warning).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'cancelling svc-2, keeping stable revision svc-1',
+      ),
     );
   });
 

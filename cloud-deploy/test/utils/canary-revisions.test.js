@@ -232,6 +232,29 @@ describe('canary-revisions', () => {
       );
     });
 
+    it('keeps the resolved latestRevision entry that Cloud Run returns without a percent key', async () => {
+      gcloudOutput.mockResolvedValue(
+        JSON.stringify([
+          {
+            metadata: { name: 'eva-clearon-adapter' },
+            status: {
+              traffic: [
+                { percent: 100, revisionName: 'eva-clearon-adapter-lqcchy4m' },
+                {
+                  latestRevision: true,
+                  revisionName: 'eva-clearon-adapter-mfgi65mb',
+                },
+              ],
+            },
+          },
+        ]),
+      );
+      expect(await getTrafficSplit('eva-clearon-adapter', 'p')).toEqual([
+        { revisionName: 'eva-clearon-adapter-lqcchy4m', percent: 100 },
+        { revisionName: 'eva-clearon-adapter-mfgi65mb', percent: 0 },
+      ]);
+    });
+
     it('ignores nameless entries without traffic', async () => {
       gcloudOutput.mockResolvedValue(
         JSON.stringify([
