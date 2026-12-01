@@ -11,6 +11,7 @@ import { securityVersion } from './manifests/security-sidecar.js';
 import publishPolicies from './policies/publish-policies.js';
 import {
   getNewRevision,
+  getOtherActiveRevisions,
   getPreviousRevision,
 } from './utils/canary-revisions.js';
 import checkPolicyExists from './utils/cloud-armor.js';
@@ -197,9 +198,24 @@ const action = async () => {
       firstDeploy = true;
     } else {
       previousRevision = previous.revision;
-      if (previousRevision) {
+      // A canary that has not taken its first step is Active at 0% next to
+      // the revision serving 100%, and fails the active revisions check.
+      const pending = previousRevision
+        ? await getOtherActiveRevisions(
+            serviceName,
+            projectID,
+            'europe-west1',
+            previousRevision,
+          )
+        : [];
+      if (previousRevision && pending.length === 0) {
         core.info(`Canary: previous revision is ${previousRevision}`);
       } else {
+        if (previousRevision) {
+          core.info(
+            `Canary: ${pending.join(', ')} still active next to ${previousRevision} at 100% traffic`,
+          );
+        }
         previousRevision = await supersedeCanary({
           service: serviceName,
           project: projectID,

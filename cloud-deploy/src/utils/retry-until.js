@@ -17,19 +17,26 @@ const setRetryDelay = (delayMillis, timeoutMillis) => {
  * @param checkFn a function to check the output from queryFn. If the function returns true,
  *                the retry loop will exit
  * @param timeoutMillis the maximum wait time in milliseconds or -1 to use the default timeout
+ * @param delayMillis the wait between attempts in milliseconds or -1 to use the default delay
  * @returns {Promise<any>} a promise that completes with the last output from queryFn
  */
-const retryUntil = async (queryFn, checkFn, timeoutMillis = -1) => {
+const retryUntil = async (
+  queryFn,
+  checkFn,
+  timeoutMillis = -1,
+  delayMillis = -1,
+) => {
   const t0 = Date.now();
   let output;
 
   const timeout = timeoutMillis > 0 ? timeoutMillis : defaultTimeoutMillis;
+  const delay = delayMillis > 0 ? delayMillis : retryDelayMillis;
   do {
     if (Date.now() - t0 > timeout) {
       throw new Error('Timed out waiting for condition');
     }
 
-    output = await timer(retryDelayMillis).then(() => queryFn());
+    output = await timer(delay).then(() => queryFn());
   } while (!checkFn(output));
   return output;
 };

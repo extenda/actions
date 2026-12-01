@@ -32,7 +32,8 @@ const execGcloud = async (
     })
     .catch((err) => {
       if (skipErrorHandling) {
-        throw err;
+        // Keep gcloud's own message, for example FAILED_PRECONDITION details.
+        throw new Error(stderr.trim() || err.message, { cause: err });
       } else {
         const action = `${args[1]} ${args[2]} ${args[3]}`;
         handleError(stderr.trim(), action);
