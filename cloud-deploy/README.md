@@ -389,26 +389,42 @@ between each step. If errors are detected the rollout is rolled back automatical
 **Important:** Automatic canary only activates in production (`env: prod`). Staging deployments are unaffected.
 
 **New deploy while a canary is in progress:**
-When a new production Cloud Run deploy with automatic canary starts and the service has no revision at 100% traffic, a canary is still rolling out and the action supersedes it.
+When a new production Cloud Run deploy with automatic canary starts while a canary is still rolling out, the action supersedes it.
+A canary is in progress when no revision serves 100% traffic, or when a revision serves 100% and a newer revision is still Active at 0%.
+The second case is a canary that has not taken its first step yet: the deploy's `latestRevision` 0% target keeps it Active.
 
-1. The canary is cancelled in the platform API (`POST /canary/automatic/{service}/cancel`, reason `superseded`) before any traffic change.
+1. The action reads the traffic split before it changes anything.
+   If three or more revisions serve traffic, or a traffic target with traffic has no revision name, the deploy fails.
+   Nothing is cancelled and traffic is not touched.
+2. When a revision serves 100% and every other Active revision is older (by creation time), no canary is in progress.
+   The older revision is a former stable revision that is retiring after a finished canary.
+   Nothing is cancelled: the action logs that it is waiting for the revision to retire, and continues with steps 5 and 6.
+   A revision without a readable creation time counts as a canary.
+3. Otherwise the canary is cancelled in the platform API (`POST /canary/automatic/{service}/cancel`, reason `superseded`) before any traffic change.
    The response carries the stable revision (`previous_revision`) and the canary (`revision`) from the database.
-2. If three or more revisions serve traffic, or no stable revision can be determined, the deploy fails and traffic is not touched.
+   A 404 with code `NO_CANARY_IN_PROGRESS` means there is nothing to cancel.
+   Any other 404 or error fails the deploy, and traffic is not touched.
+4. The action reads the traffic split again and applies the same checks as in step 1.
    The record is used only when its stable revision serves traffic and no revision other than its canary serves traffic.
-   Otherwise the record is stale, and the oldest serving revision (by creation time) is stable and the other serving revision is the canary.
-3. A 404 with code `NO_CANARY_IN_PROGRESS` means there is nothing to cancel.
-   If a revision already serves 100% traffic, the canary finished and the deploy continues with that revision as the previous revision.
-   If traffic is still split (a re-run), the oldest serving revision is used as in step 2.
-   Any other 404 or error fails the deploy.
-4. 100% of the traffic is routed to the stable revision, and the action waits (5 minute timeout) until `status.traffic` shows it.
-5. Right before the delete, traffic is read again.
-   The canary revision is only deleted when it serves 0%, and a revision that is already gone counts as deleted.
-   If the delete fails, the deploy fails and traffic is already safe on the stable revision.
-6. The deploy then continues and the new canary is registered against the stable revision.
+   Otherwise, or without a record, the revision serving 100% is stable, or else the oldest serving revision (by creation time).
+   If no stable revision can be determined, the deploy fails and traffic is not touched.
+5. If any other revision is in the traffic configuration, also at 0%, 100% of the traffic is routed to the stable revision with `gcloud run services update-traffic --to-revisions=<stable>=100`.
+   This also removes the `latestRevision` 0% target.
+   The action waits (5 minute timeout) until `status.traffic` shows the stable revision at 100%.
+6. The action waits (3 minute timeout, polled every 5 seconds) until no revision other than the stable one is Active.
+   This is the same check that the "2 active revisions" guard runs before the manifest is built.
+   If a revision is still Active after the timeout, the deploy fails.
+   The error reads the traffic again and says whether it is safe on the stable revision or gives the actual split.
+   Re-run the deploy.
+7. The cancelled canary revision is not deleted.
+   Cloud Run refuses to delete the latest created revision, and the canary is that revision until the new deploy creates one.
+   The normal revision cleanup after each deploy removes it once it is no longer among the three newest revisions.
+8. The deploy then continues and the new canary is registered against the stable revision.
 
 Warnings in the log name the cancelled and the stable revisions.
 Staging, GKE, first deploys and deploys without canary are unchanged.
-The deploying service account needs `run.services.list`, `run.services.update`, `run.revisions.list` and `run.revisions.delete`.
+The deploying service account needs `run.services.list`, `run.services.update` and `run.revisions.list` for this flow.
+It still needs `run.revisions.delete` for the revision cleanup that runs after every Cloud Run deploy.
 The action calls the platform API with a Google ID token (audience `platform`), which the API policy admits without a permission check.
 The `pla.canary.cancel` permission only matters for other callers, such as users or workload identity.
 

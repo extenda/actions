@@ -110112,7 +110112,7 @@ var execGcloud2 = /* @__PURE__ */ __name(async (args, executable = "gcloud", sil
     }
   }).catch((err) => {
     if (skipErrorHandling) {
-      throw err;
+      throw new Error(stderr.trim() || err.message, { cause: err });
     } else {
       const action6 = `${args[1]} ${args[2]} ${args[3]}`;
       error_handler_default(stderr.trim(), action6);
@@ -112370,15 +112370,16 @@ var defaultTimeoutMillis = 9e5;
 var timer = /* @__PURE__ */ __name((ms2) => new Promise((res) => {
   setTimeout(res, ms2);
 }), "timer");
-var retryUntil = /* @__PURE__ */ __name(async (queryFn, checkFn, timeoutMillis = -1) => {
+var retryUntil = /* @__PURE__ */ __name(async (queryFn, checkFn, timeoutMillis = -1, delayMillis = -1) => {
   const t0 = Date.now();
   let output;
   const timeout = timeoutMillis > 0 ? timeoutMillis : defaultTimeoutMillis;
+  const delay4 = delayMillis > 0 ? delayMillis : retryDelayMillis;
   do {
     if (Date.now() - t0 > timeout) {
       throw new Error("Timed out waiting for condition");
     }
-    output = await timer(retryDelayMillis).then(() => queryFn());
+    output = await timer(delay4).then(() => queryFn());
   } while (!checkFn(output));
   return output;
 }, "retryUntil");
@@ -112725,6 +112726,9 @@ var publish_policies_default = publishPolicies;
 
 // cloud-deploy/src/utils/canary-revisions.js
 var TRAFFIC_TIMEOUT_MILLIS = 5 * 60 * 1e3;
+var RETIRE_TIMEOUT_MILLIS = 3 * 60 * 1e3;
+var RETIRE_POLL_MILLIS = 5 * 1e3;
+var TIMED_OUT = "Timed out waiting for condition";
 var getPreviousRevision = /* @__PURE__ */ __name(async (service, projectID, region = "europe-west1") => {
   let output;
   try {
@@ -112848,47 +112852,52 @@ var waitForFullTraffic = /* @__PURE__ */ __name(async (service, projectID, regio
     );
   }
 }, "waitForFullTraffic");
-var deleteRevision2 = /* @__PURE__ */ __name(async (service, projectID, region, revision, timeoutMillis = TRAFFIC_TIMEOUT_MILLIS) => {
-  const isListed = /* @__PURE__ */ __name(async () => (await get_revisions_default(service, projectID, region)).some(
-    (r2) => r2.name === revision
-  ), "isListed");
+var getOtherActiveRevisions = /* @__PURE__ */ __name(async (service, projectID, region, revision) => (await get_revisions_default(
+service, projectID, region)).filter((r2) => r2.active && r2.name !== revision).map((r2) => r2.name), "getOtherActiveRevi\
+sions");
+var describeTraffic = /* @__PURE__ */ __name(async (service, projectID, region, stable) => {
   try {
-    if (!await isListed()) {
-      return;
+    const traffic = await getTrafficSplit(service, projectID, region);
+    if (traffic.some((t2) => t2.revisionName === stable && t2.percent === 100)) {
+      return `Traffic is safe on stable revision ${stable}.`;
     }
-    try {
-      await gcloud_output_default(
-        [
-          "run",
-          "revisions",
-          "delete",
-          revision,
-          `--project=${projectID}`,
-          `--region=${region}`,
-          "--quiet"
-        ],
-        "gcloud",
-        true,
-        true
-      );
-    } catch (err) {
-      if (await isListed()) {
-        throw err;
-      }
-      return;
-    }
+    const split = traffic.filter((t2) => t2.percent > 0).map((t2) => `${t2.revisionName}=${t2.percent}%`).join(", ");
+    return `Traffic is not on stable revision ${stable} alone: ${split || "no revision serves traffic"}.`;
+  } catch (err) {
+    return `Could not read the traffic split: ${err.message}.`;
+  }
+}, "describeTraffic");
+var waitForInactive = /* @__PURE__ */ __name(async (service, projectID, region, revisions, stable, kind = "Canary") => {
+  if (revisions.length === 0) {
+    return;
+  }
+  let stillActive = revisions;
+  try {
     await retryUntil(
-      () => get_revisions_default(service, projectID, region),
-      (revisions) => !revisions.some((r2) => r2.name === revision),
-      timeoutMillis
+      () => getOtherActiveRevisions(service, projectID, region, stable),
+      (active) => {
+        stillActive = revisions.filter((r2) => active.includes(r2));
+        return stillActive.length === 0;
+      },
+      RETIRE_TIMEOUT_MILLIS,
+      RETIRE_POLL_MILLIS
     );
   } catch (err) {
+    if (err.message !== TIMED_OUT) {
+      throw new Error(
+        `Failed to check whether ${revisions.join(", ")} of service ${service} retired: ${err.message}`,
+        { cause: err }
+      );
+    }
+    const label = stillActive.length === 1 ? `${kind} revision ${stillActive[0]} is` : `${kind} revisions ${stillActive.
+    join(", ")} are`;
+    const traffic = await describeTraffic(service, projectID, region, stable);
     throw new Error(
-      `Failed to delete canary revision ${revision} of service ${service}: ${err.message}`,
+      `${label} still active after ${RETIRE_TIMEOUT_MILLIS / 1e3}s. ${traffic} Re-run the deploy`,
       { cause: err }
     );
   }
-}, "deleteRevision");
+}, "waitForInactive");
 
 // cloud-deploy/src/utils/cloud-armor.js
 var checkPolicyExists = /* @__PURE__ */ __name(async (policy, projectID) => {
@@ -114056,7 +114065,7 @@ var oldestServingFallback = /* @__PURE__ */ __name(async (service, project, regi
   }
   assertAtMostTwoServing(service, traffic);
   if (live.length === 1) {
-    return { stable: live[0].revisionName, canaries: [] };
+    return live[0].revisionName;
   }
   const revisions = await get_revisions_default(service, project, region);
   const dated = live.map((t2) => {
@@ -114070,17 +114079,61 @@ var oldestServingFallback = /* @__PURE__ */ __name(async (service, project, regi
     );
   });
   dated.sort((a, b2) => a.time - b2.time);
-  return {
-    stable: dated[0].name,
-    canaries: dated.slice(1).map((d2) => d2.name)
-  };
+  return dated[0].name;
 }, "oldestServingFallback");
+var createdAt = /* @__PURE__ */ __name((rev) => Date.parse(rev?.creationTimestamp ?? ""), "createdAt");
+var findRetiring = /* @__PURE__ */ __name(async (service, project, region, traffic) => {
+  const full = traffic.find((t2) => t2.percent === 100);
+  if (!full) {
+    return null;
+  }
+  const revisions = await get_revisions_default(service, project, region);
+  const fullTime = createdAt(
+    revisions.find((r2) => r2.name === full.revisionName)
+  );
+  const others = revisions.filter(
+    (r2) => r2.active && r2.name !== full.revisionName
+  );
+  const older = /* @__PURE__ */ __name((r2) => createdAt(r2) < fullTime, "older");
+  if (others.length === 0 || !others.every(older)) {
+    return null;
+  }
+  return { stable: full.revisionName, retiring: others.map((r2) => r2.name) };
+}, "findRetiring");
+var detachOthers = /* @__PURE__ */ __name(async (service, project, region, traffic, stable) => {
+  const referenced = traffic.map((t2) => t2.revisionName).filter((r2) => r2 !== stable);
+  if (referenced.length > 0) {
+    await shiftTrafficToRevision(service, project, region, stable);
+    await waitForFullTraffic(service, project, region, stable);
+  }
+  return referenced;
+}, "detachOthers");
 var supersedeCanary = /* @__PURE__ */ __name(async ({
   service,
   project,
   region = "europe-west1",
   supersededBy
 }) => {
+  const before = await getTrafficSplit(service, project, region);
+  assertAtMostTwoServing(service, before);
+  const retire = await findRetiring(service, project, region, before);
+  if (retire) {
+    const { stable: stable2, retiring } = retire;
+    info(
+      `No canary in progress: waiting for revision ${retiring.join(", ")} to retire, revision ${stable2} serves 100% tra\
+ffic`
+    );
+    await detachOthers(service, project, region, before, stable2);
+    await waitForInactive(
+      service,
+      project,
+      region,
+      retiring,
+      stable2,
+      "Retiring"
+    );
+    return stable2;
+  }
   const cancelled = await cancelAutomaticCanary(
     service,
     project,
@@ -114089,54 +114142,40 @@ var supersedeCanary = /* @__PURE__ */ __name(async ({
   );
   const traffic = await getTrafficSplit(service, project, region);
   assertAtMostTwoServing(service, traffic);
-  let plan;
-  if (cancelled === null) {
-    info("No automatic canary in progress to cancel");
-    const full = traffic.find((t2) => t2.percent === 100);
-    if (full) {
-      info(
-        `Revision ${full.revisionName} already serves 100% traffic, nothing to supersede`
-      );
-      return full.revisionName;
-    }
-    plan = await oldestServingFallback(service, project, region, traffic);
-  } else if (recordMatchesTraffic(cancelled, traffic)) {
-    plan = {
-      stable: cancelled.previous_revision,
-      canaries: cancelled.revision ? [cancelled.revision] : []
-    };
+  let stable;
+  if (cancelled !== null && recordMatchesTraffic(cancelled, traffic)) {
+    stable = cancelled.previous_revision;
   } else {
-    warning(
-      `Canary record does not match the live traffic (stable revision ${cancelled.previous_revision ?? "(none)"}, canary\
- revision ${cancelled.revision ?? "(none)"}), using the oldest serving revision`
-    );
-    plan = await oldestServingFallback(service, project, region, traffic);
+    if (cancelled === null) {
+      info("No automatic canary in progress to cancel");
+    } else {
+      warning(
+        `Canary record does not match the live traffic (stable revision ${cancelled.previous_revision ?? "(none)"}, cana\
+ry revision ${cancelled.revision ?? "(none)"}), using the revision that serves traffic`
+      );
+    }
+    const full = traffic.find((t2) => t2.percent === 100);
+    stable = full ? full.revisionName : await oldestServingFallback(service, project, region, traffic);
   }
-  const { stable, canaries } = plan;
-  warning(
-    `New deploy supersedes the canary in progress: cancelling ${canaries.join(", ") || "no canary revision"}, keeping st\
-able revision ${stable}`
+  const referenced = traffic.map((t2) => t2.revisionName).filter((r2) => r2 !== stable);
+  const active = await getOtherActiveRevisions(
+    service,
+    project,
+    region,
+    stable
   );
-  await shiftTrafficToRevision(service, project, region, stable);
-  await waitForFullTraffic(service, project, region, stable);
-  const [canary] = canaries;
-  if (canary) {
-    const current = await getTrafficSplit(service, project, region);
-    if (percentOf(current, canary) > 0) {
-      throw new Error(
-        `Refusing to delete canary revision ${canary} of service ${service}: it still serves ${percentOf(current, canary)}\
-% traffic`
-      );
-    }
-    try {
-      await deleteRevision2(service, project, region, canary);
-    } catch (err) {
-      throw new Error(
-        `${err.message}. Traffic is safe on stable revision ${stable}.`,
-        { cause: err }
-      );
-    }
+  const canaries = [.../* @__PURE__ */ new Set([...referenced, ...active])];
+  if (canaries.length === 0) {
+    info(
+      `Revision ${stable} already serves 100% traffic, nothing to supersede`
+    );
+    return stable;
   }
+  warning(
+    `New deploy supersedes the canary in progress: cancelling ${canaries.join(", ")}, keeping stable revision ${stable}`
+  );
+  await detachOthers(service, project, region, traffic, stable);
+  await waitForInactive(service, project, region, canaries, stable);
   return stable;
 }, "supersedeCanary");
 var supersede_canary_default = supersedeCanary;
@@ -114311,9 +114350,20 @@ var action5 = /* @__PURE__ */ __name(async () => {
       firstDeploy = true;
     } else {
       previousRevision = previous.revision;
-      if (previousRevision) {
+      const pending = previousRevision ? await getOtherActiveRevisions(
+        serviceName,
+        projectID,
+        "europe-west1",
+        previousRevision
+      ) : [];
+      if (previousRevision && pending.length === 0) {
         info(`Canary: previous revision is ${previousRevision}`);
       } else {
+        if (previousRevision) {
+          info(
+            `Canary: ${pending.join(", ")} still active next to ${previousRevision} at 100% traffic`
+          );
+        }
         previousRevision = await supersede_canary_default({
           service: serviceName,
           project: projectID,

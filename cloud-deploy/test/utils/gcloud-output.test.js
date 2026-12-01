@@ -45,4 +45,33 @@ describe('execGcloud', () => {
       'create url-maps name',
     );
   });
+
+  test('it throws gcloud stderr when error handling is skipped', async () => {
+    const failure = new Error("The process 'gcloud' failed with exit code 1");
+    exec.exec.mockImplementation((command, args, options) => {
+      options.listeners.stderr(
+        'ERROR: (gcloud.run.revisions.delete) FAILED_PRECONDITION: The latest created Revision "svc-2" cannot be directly deleted.\n',
+      );
+      return Promise.reject(failure);
+    });
+
+    const err = await execGcloud(gcloudArgs, 'gcloud', true, true).catch(
+      (e) => e,
+    );
+    expect(err.message).toBe(
+      'ERROR: (gcloud.run.revisions.delete) FAILED_PRECONDITION: The latest created Revision "svc-2" cannot be directly deleted.',
+    );
+    expect(err.cause).toBe(failure);
+    expect(handleError).not.toHaveBeenCalled();
+  });
+
+  test('it keeps the exec error when skipped and stderr is empty', async () => {
+    exec.exec.mockImplementation(() =>
+      Promise.reject(new Error("The process 'gcloud' failed with exit code 1")),
+    );
+
+    await expect(execGcloud(gcloudArgs, 'gcloud', true, true)).rejects.toThrow(
+      "The process 'gcloud' failed with exit code 1",
+    );
+  });
 });

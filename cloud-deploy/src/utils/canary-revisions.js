@@ -3,6 +3,9 @@ import gcloudOutput from './gcloud-output.js';
 import { retryUntil } from './retry-until.js';
 
 const TRAFFIC_TIMEOUT_MILLIS = 5 * 60 * 1000;
+const RETIRE_TIMEOUT_MILLIS = 3 * 60 * 1000;
+const RETIRE_POLL_MILLIS = 5 * 1000;
+const TIMED_OUT = 'Timed out waiting for condition';
 
 /**
  * Look up the revision currently serving 100% traffic.
@@ -168,65 +171,89 @@ const waitForFullTraffic = async (
 };
 
 /**
- * Delete a revision and wait until it is gone from the revision list, so it
- * no longer counts as an active revision when the manifest is built.
- * A revision that is already gone counts as deleted.
+ * Names of the revisions other than `revision` whose Active condition is True.
+ * Uses the same Active flag as the "2 active revisions" check in
+ * build-manifest, so an empty result means that check passes.
  */
-const deleteRevision = async (
+const getOtherActiveRevisions = async (service, projectID, region, revision) =>
+  (await getRevisions(service, projectID, region))
+    .filter((r) => r.active && r.name !== revision)
+    .map((r) => r.name);
+
+/**
+ * Describe where traffic is after a wait timed out, so the error never claims
+ * that traffic is safe when it is not.
+ */
+const describeTraffic = async (service, projectID, region, stable) => {
+  try {
+    const traffic = await getTrafficSplit(service, projectID, region);
+    if (traffic.some((t) => t.revisionName === stable && t.percent === 100)) {
+      return `Traffic is safe on stable revision ${stable}.`;
+    }
+    const split = traffic
+      .filter((t) => t.percent > 0)
+      .map((t) => `${t.revisionName}=${t.percent}%`)
+      .join(', ');
+    return `Traffic is not on stable revision ${stable} alone: ${split || 'no revision serves traffic'}.`;
+  } catch (err) {
+    return `Could not read the traffic split: ${err.message}.`;
+  }
+};
+
+/**
+ * Wait until none of the given revisions is Active any more. Cloud Run
+ * retires a revision some seconds after it leaves the traffic configuration.
+ * The revisions are not deleted: the latest created revision cannot be
+ * deleted, and cleanRevisions removes inactive revisions on later deploys.
+ * `kind` names the revisions in the timeout error, for example Canary.
+ */
+const waitForInactive = async (
   service,
   projectID,
   region,
-  revision,
-  timeoutMillis = TRAFFIC_TIMEOUT_MILLIS,
+  revisions,
+  stable,
+  kind = 'Canary',
 ) => {
-  const isListed = async () =>
-    (await getRevisions(service, projectID, region)).some(
-      (r) => r.name === revision,
-    );
+  if (revisions.length === 0) {
+    return;
+  }
+  let stillActive = revisions;
   try {
-    if (!(await isListed())) {
-      return;
-    }
-    try {
-      await gcloudOutput(
-        [
-          'run',
-          'revisions',
-          'delete',
-          revision,
-          `--project=${projectID}`,
-          `--region=${region}`,
-          '--quiet',
-        ],
-        'gcloud',
-        true,
-        true,
-      );
-    } catch (err) {
-      // A concurrent delete leaves the revision gone, which is what we want.
-      if (await isListed()) {
-        throw err;
-      }
-      return;
-    }
     await retryUntil(
-      () => getRevisions(service, projectID, region),
-      (revisions) => !revisions.some((r) => r.name === revision),
-      timeoutMillis,
+      () => getOtherActiveRevisions(service, projectID, region, stable),
+      (active) => {
+        stillActive = revisions.filter((r) => active.includes(r));
+        return stillActive.length === 0;
+      },
+      RETIRE_TIMEOUT_MILLIS,
+      RETIRE_POLL_MILLIS,
     );
   } catch (err) {
+    if (err.message !== TIMED_OUT) {
+      throw new Error(
+        `Failed to check whether ${revisions.join(', ')} of service ${service} retired: ${err.message}`,
+        { cause: err },
+      );
+    }
+    const label =
+      stillActive.length === 1
+        ? `${kind} revision ${stillActive[0]} is`
+        : `${kind} revisions ${stillActive.join(', ')} are`;
+    const traffic = await describeTraffic(service, projectID, region, stable);
     throw new Error(
-      `Failed to delete canary revision ${revision} of service ${service}: ${err.message}`,
+      `${label} still active after ${RETIRE_TIMEOUT_MILLIS / 1000}s. ${traffic} Re-run the deploy`,
       { cause: err },
     );
   }
 };
 
 export {
-  deleteRevision,
   getNewRevision,
+  getOtherActiveRevisions,
   getPreviousRevision,
   getTrafficSplit,
   shiftTrafficToRevision,
   waitForFullTraffic,
+  waitForInactive,
 };

@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import getRevisions from '../../src/cloudrun/get-revisions.js';
 import {
-  deleteRevision,
   getNewRevision,
+  getOtherActiveRevisions,
   getPreviousRevision,
   getTrafficSplit,
   shiftTrafficToRevision,
   waitForFullTraffic,
+  waitForInactive,
 } from '../../src/utils/canary-revisions.js';
 import gcloudOutput from '../../src/utils/gcloud-output.js';
 import { retryUntil } from '../../src/utils/retry-until.js';
@@ -325,54 +326,114 @@ describe('canary-revisions', () => {
     });
   });
 
-  describe('deleteRevision', () => {
-    it('deletes with --quiet and waits until the revision is gone', async () => {
-      gcloudOutput.mockResolvedValue('');
-      getRevisions.mockResolvedValueOnce([{ name: 'svc-2' }]);
+  describe('getOtherActiveRevisions', () => {
+    it('returns the active revisions other than the given one', async () => {
+      getRevisions.mockResolvedValueOnce([
+        { name: 'svc-3', active: true },
+        { name: 'svc-2', active: false },
+        { name: 'svc-1', active: true },
+      ]);
+      expect(await getOtherActiveRevisions('svc', 'p', 'r', 'svc-1')).toEqual([
+        'svc-3',
+      ]);
+      expect(getRevisions).toHaveBeenCalledWith('svc', 'p', 'r');
+    });
+  });
+
+  describe('waitForInactive', () => {
+    const servicesList = (traffic) =>
+      JSON.stringify([{ metadata: { name: 'svc' }, status: { traffic } }]);
+    const timedOut = () =>
+      retryUntil.mockRejectedValue(
+        new Error('Timed out waiting for condition'),
+      );
+
+    it('returns without polling when there is nothing to wait for', async () => {
+      await waitForInactive('svc', 'p', 'r', [], 'svc-1');
+      expect(retryUntil).not.toHaveBeenCalled();
+    });
+
+    it('polls the active revisions every 5 seconds for up to 3 minutes', async () => {
+      getRevisions.mockResolvedValue([
+        { name: 'svc-2', active: false },
+        { name: 'svc-1', active: true },
+      ]);
       retryUntil.mockImplementation(async (queryFn, checkFn) => {
-        expect(checkFn([{ name: 'svc-1' }])).toBe(true);
-        expect(checkFn([{ name: 'svc-2' }])).toBe(false);
-        return [];
+        const active = await queryFn();
+        expect(active).toEqual([]);
+        expect(checkFn(['svc-2'])).toBe(false);
+        expect(checkFn(['svc-3'])).toBe(true);
+        expect(checkFn([])).toBe(true);
+        return active;
       });
-      await deleteRevision('svc', 'p', 'r', 'svc-2');
-      expect(gcloudOutput).toHaveBeenCalledWith(
-        [
-          'run',
-          'revisions',
-          'delete',
-          'svc-2',
-          '--project=p',
-          '--region=r',
-          '--quiet',
-        ],
-        'gcloud',
-        true,
-        true,
+      await waitForInactive('svc', 'p', 'r', ['svc-2'], 'svc-1');
+      expect(retryUntil).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.any(Function),
+        180000,
+        5000,
+      );
+      expect(getRevisions).toHaveBeenCalledWith('svc', 'p', 'r');
+    });
+
+    it('on timeout says traffic is safe when stable serves 100%', async () => {
+      timedOut();
+      gcloudOutput.mockResolvedValueOnce(
+        servicesList([{ revisionName: 'svc-1', percent: 100 }]),
+      );
+      await expect(
+        waitForInactive('svc', 'p', 'r', ['svc-2'], 'svc-1'),
+      ).rejects.toThrow(
+        'Canary revision svc-2 is still active after 180s. Traffic is safe on stable revision svc-1. Re-run the deploy',
       );
     });
 
-    it('succeeds without deleting when the revision is already gone', async () => {
-      getRevisions.mockResolvedValue([{ name: 'svc-1' }]);
-      await deleteRevision('svc', 'p', 'r', 'svc-2');
+    it('on timeout reports the actual split when stable does not serve 100%', async () => {
+      timedOut();
+      gcloudOutput.mockResolvedValueOnce(
+        servicesList([
+          { revisionName: 'svc-1', percent: 90 },
+          { revisionName: 'svc-2', percent: 10 },
+        ]),
+      );
+      const err = await waitForInactive(
+        'svc',
+        'p',
+        'r',
+        ['svc-2'],
+        'svc-1',
+      ).catch((e) => e);
+      expect(err.message).toBe(
+        'Canary revision svc-2 is still active after 180s. Traffic is not on stable revision svc-1 alone: svc-1=90%, svc-2=10%. Re-run the deploy',
+      );
+      expect(err.message).not.toContain('safe');
+    });
+
+    it('on timeout says when the traffic cannot be read', async () => {
+      timedOut();
+      gcloudOutput.mockRejectedValueOnce(new Error('boom'));
+      await expect(
+        waitForInactive(
+          'svc',
+          'p',
+          'r',
+          ['svc-2', 'svc-3'],
+          'svc-1',
+          'Retiring',
+        ),
+      ).rejects.toThrow(
+        'Retiring revisions svc-2, svc-3 are still active after 180s. Could not read the traffic split: Failed to read traffic for service svc in project p, region r: boom. Re-run the deploy',
+      );
+    });
+
+    it('wraps errors other than the timeout', async () => {
+      retryUntil.mockRejectedValue(new Error('gcloud down'));
+      await expect(
+        waitForInactive('svc', 'p', 'r', ['svc-2'], 'svc-1'),
+      ).rejects.toThrow(
+        'Failed to check whether svc-2 of service svc retired: gcloud down',
+      );
       expect(gcloudOutput).not.toHaveBeenCalled();
-    });
-
-    it('counts a failed delete as success when the revision is gone afterwards', async () => {
-      getRevisions
-        .mockResolvedValueOnce([{ name: 'svc-2' }])
-        .mockResolvedValueOnce([]);
-      gcloudOutput.mockRejectedValue(new Error('not found'));
-      await deleteRevision('svc', 'p', 'r', 'svc-2');
-      expect(retryUntil).not.toHaveBeenCalled();
-    });
-
-    it('wraps delete failures when the revision is still there', async () => {
-      getRevisions.mockResolvedValue([{ name: 'svc-2' }]);
-      gcloudOutput.mockRejectedValue(new Error('nope'));
-      await expect(deleteRevision('svc', 'p', 'r', 'svc-2')).rejects.toThrow(
-        'Failed to delete canary revision svc-2 of service svc: nope',
-      );
-      expect(retryUntil).not.toHaveBeenCalled();
     });
   });
 });

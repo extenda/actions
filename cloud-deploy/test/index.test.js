@@ -10,6 +10,7 @@ import getImageWithSha256 from '../src/manifests/image-sha256.js';
 import publishPolicies from '../src/policies/publish-policies.js';
 import {
   getNewRevision,
+  getOtherActiveRevisions,
   getPreviousRevision,
 } from '../src/utils/canary-revisions.js';
 import loadCredentials from '../src/utils/load-credentials.js';
@@ -363,10 +364,19 @@ describe('Action', () => {
       firstDeploy: false,
       revision: 'service-name-00041-xyz',
     });
+    getOtherActiveRevisions.mockResolvedValueOnce([]);
     getNewRevision.mockResolvedValueOnce('service-name-00042-abc');
     registerAutomaticCanary.mockResolvedValueOnce(true);
 
     await action();
+
+    expect(getOtherActiveRevisions).toHaveBeenCalledWith(
+      'service-name',
+      'project-id',
+      'europe-west1',
+      'service-name-00041-xyz',
+    );
+    expect(supersedeCanary).not.toHaveBeenCalled();
 
     expect(buildManifest.mock.calls[0][10]).toBe(false);
     expect(getPreviousRevision).toHaveBeenCalledWith(
@@ -535,6 +545,105 @@ describe('Action', () => {
     expect(buildManifest.mock.calls[0][10]).toBe(false);
     expect(core.info).not.toHaveBeenCalledWith(
       expect.stringContaining('Canary skipped'),
+    );
+    expect(getOtherActiveRevisions).not.toHaveBeenCalled();
+    expect(supersedeCanary).toHaveBeenCalledWith({
+      service: 'service-name',
+      project: 'project-id',
+      region: 'europe-west1',
+      supersededBy: 'abcdef1234',
+    });
+    expect(buildManifest).toHaveBeenCalled();
+    expect(supersedeCanary.mock.invocationCallOrder[0]).toBeLessThan(
+      buildManifest.mock.invocationCallOrder[0],
+    );
+    expect(registerAutomaticCanary).toHaveBeenCalledWith(
+      expect.objectContaining({ previousRevision: 'service-name-00041-xyz' }),
+    );
+  });
+
+  test('It supersedes a canary that is still active at 0% next to the stable revision', async () => {
+    core.getInput
+      .mockReturnValueOnce('service-account')
+      .mockReturnValueOnce('clan-service-account')
+      .mockReturnValueOnce('cloud-run.yaml')
+      .mockReturnValueOnce('gcr.io/project/image:tag');
+    loadCredentials
+      .mockResolvedValueOnce('envoy-certs')
+      .mockResolvedValueOnce('internal-key')
+      .mockResolvedValueOnce('internal-cert');
+
+    const serviceDefCanary = {
+      'cloud-run': {
+        service: 'service-name',
+        resources: { cpu: 1, memory: '512Mi' },
+        protocol: 'http',
+        scaling: { concurrency: 40 },
+        traffic: {
+          'static-egress-ip': false,
+          'serve-traffic': false,
+          canary: {
+            steps: [10, 50, 100],
+            'slack-channel': '#deployments',
+          },
+        },
+      },
+      security: 'none',
+      labels: { product: 'actions', component: 'jest' },
+      environments: {
+        production: {
+          'min-instances': 0,
+          'max-instances': 10,
+          'domain-mappings': ['example.com'],
+          env: {},
+        },
+        staging: {
+          'min-instances': 0,
+          'max-instances': 1,
+          'domain-mappings': ['example.dev'],
+          env: {},
+        },
+      },
+    };
+
+    loadServiceDefinition.mockReturnValueOnce(serviceDefCanary);
+    getImageWithSha256.mockResolvedValueOnce('gcr.io/project/image@sha256:1');
+    projectInfo.mockReturnValueOnce({ project: 'clan-name', env: 'prod' });
+    buildManifest.mockResolvedValueOnce();
+    deploy.mockResolvedValueOnce(true);
+    setupGcloud.mockResolvedValueOnce('project-id');
+    publishPolicies.mockResolvedValueOnce();
+    runScan.mockResolvedValueOnce();
+    getPreviousRevision.mockResolvedValueOnce({
+      firstDeploy: false,
+      revision: 'service-name-00041-xyz',
+    });
+    getOtherActiveRevisions.mockResolvedValueOnce(['service-name-00042-abc']);
+    supersedeCanary.mockResolvedValueOnce('service-name-00041-xyz');
+    getNewRevision.mockResolvedValueOnce('service-name-00043-def');
+    registerAutomaticCanary.mockResolvedValueOnce(true);
+
+    vi.stubEnv('GITHUB_SHA', 'abcdef1234');
+    await action();
+    vi.unstubAllEnvs();
+
+    expect(getPreviousRevision).toHaveBeenCalledWith(
+      'service-name',
+      'project-id',
+      'europe-west1',
+    );
+    expect(buildManifest.mock.calls[0][10]).toBe(false);
+    expect(core.info).not.toHaveBeenCalledWith(
+      expect.stringContaining('Canary skipped'),
+    );
+    expect(getOtherActiveRevisions).toHaveBeenCalledWith(
+      'service-name',
+      'project-id',
+      'europe-west1',
+      'service-name-00041-xyz',
+    );
+    expect(core.info).toHaveBeenCalledWith(
+      'Canary: service-name-00042-abc still active next to service-name-00041-xyz at 100% traffic',
     );
     expect(supersedeCanary).toHaveBeenCalledWith({
       service: 'service-name',
