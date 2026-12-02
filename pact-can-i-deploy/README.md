@@ -15,6 +15,13 @@ secret in the GitHub repository.
 It is recommended that the service account _only_ has permissions to access secrets. Do not allow modifications or
 access to any other resources in your project.
 
+### Inputs
+
+* `env` is the legacy tag form (`--to=<env>`) and remains the default behaviour.
+* `to-environment` uses the Pact environment form (`--to-environment=<name>`) and takes precedence over `env`.
+  The version must have been recorded with [pact-record-deployment](../pact-record-deployment#readme).
+  Use the broker's environment name, such as `prod` or `staging`.
+
 ### Examples
 
 The following example shows how the action can be used to verify if the pipeline can proceed to deploy the new version.
@@ -33,4 +40,15 @@ jobs:
         with:
           service-account-key: ${{ secrets.SECRET_AUTH }}
           application-name: my-application-name
+```
+
+To check against an environment recorded with `pact-record-deployment` instead of a tag, set `to-environment`:
+
+```yaml
+      - name: Can I deploy?
+        uses: extenda/actions/pact-can-i-deploy@v0
+        with:
+          service-account-key: ${{ secrets.SECRET_AUTH }}
+          application-name: my-application-name
+          to-environment: prod
 ```
