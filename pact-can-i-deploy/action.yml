@@ -10,9 +10,17 @@ inputs:
     description: The pact participant application name
     required: true
   env:
-    description: The deployment environment (tag)
+    description: The deployment environment (tag, deprecated; see to-environment)
     required: false
     default: prod
+  to-environment:
+    description: >
+      The Pact environment to check deployability to (ie. an environment
+      recorded with pact-record-deployment). When set, it is passed as
+      --to-environment and the deprecated tag-based --to=<env> is not used.
+      When empty, the deprecated --to=<env> tag form is used.
+    required: false
+    default: ''
   dry-run:
     description: Dry-run the assertion. This means we allow failed or unverified pacts.
     required: false
@@ -39,7 +47,7 @@ runs:
           broker can-i-deploy \
           --pacticipant=${{ inputs.application-name }} \
           --version=${{ github.sha }} \
-          --to=${{ inputs.env }} \
+          ${{ inputs.to-environment != '' && format('--to-environment={0}', inputs.to-environment) || format('--to={0}', inputs.env) }} \
           --dry-run=${{ inputs.dry-run }} \
           --retry-while-unknown=${{ inputs.retry-while-unknown }} \
           --retry-interval=${{ inputs.retry-interval }}
