@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 vi.mock('@actions/core');
@@ -189,14 +191,75 @@ describe('buildSettingsJson', () => {
     expect(cmds.every((c) => !c.includes('review-pr.md'))).toBe(true);
   });
 
-  test('PreToolUse hooks use [ -f ] and bash, and the guard pattern that propagates the exit code', () => {
+  const missingMessage = (name) =>
+    `agent-guard: .claude/hooks/${name} is missing, so this tool call is blocked.` +
+    ' Start a new session so the SessionStart sync installs the hooks (needs gcloud auth login and node).';
+  const noNodeMessage =
+    'agent-guard: node is not installed, so this tool call is blocked. Install Node.js, then start a new session.';
+
+  test('PreToolUse hooks use [ -f ] and bash, block when the script is missing, and propagate the exit code', () => {
     const result = buildSettingsJson(baseline, {}, 'retail');
     const command = result.hooks.PreToolUse[0].hooks[0].command;
     expect(command).toBe(
-      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.sh" ] || exit 0;' +
+      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.sh" ] ||' +
+        ` { echo '${missingMessage('tool-guardian.sh')}' >&2; exit 2; };` +
         ' bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.sh"',
     );
-    expect(command).not.toMatch(/\|\| exit 0$/);
+    expect(command).not.toContain('exit 0');
+    expect(command).not.toContain('command -v node');
+  });
+
+  // Runs a generated command in bash with a project dir that has no .claude/hooks/.
+  const runWithoutHooks = (command) =>
+    spawnSync('bash', ['-c', command], {
+      env: {
+        ...process.env,
+        CLAUDE_PROJECT_DIR: '/nonexistent-agent-registry-test',
+      },
+      encoding: 'utf8',
+    });
+
+  test('a PreToolUse hook whose script is missing exits 2 with the message on stderr', () => {
+    const command = buildSettingsJson(baseline, {}, 'retail').hooks.PreToolUse[1]
+      .hooks[0].command;
+    const { status, stderr, stdout } = runWithoutHooks(command);
+    expect(status).toBe(2);
+    expect(stderr.trim()).toBe(missingMessage('secret-scanner.sh'));
+    expect(stdout).toBe('');
+  });
+
+  test('a PreToolUse hook with an apostrophe in its name parses, runs when installed and blocks when missing', async () => {
+    const fs = await vi.importActual('node:fs');
+    const os = await vi.importActual('node:os');
+    const nodePath = await vi.importActual('node:path');
+    const name = "team's-guard.sh";
+    const cfg = {
+      bootstrap: 'hooks/session-start.mjs',
+      hooks: { PreToolUse: [{ matcher: 'Bash', script: `hooks/${name}` }] },
+    };
+    expect(validate(cfg, globalSchema).valid).toBe(true);
+    const command = buildSettingsJson(cfg, {}, 'retail').hooks.PreToolUse[0]
+      .hooks[0].command;
+
+    expect(spawnSync('bash', ['-n', '-c', command]).status).toBe(0);
+
+    const missing = runWithoutHooks(command);
+    expect(missing.status).toBe(2);
+    expect(missing.stderr.trim()).toBe(missingMessage(name));
+
+    const dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'agent-guard-'));
+    try {
+      fs.mkdirSync(nodePath.join(dir, '.claude', 'hooks'), { recursive: true });
+      fs.writeFileSync(nodePath.join(dir, '.claude', 'hooks', name), 'exit 0\n');
+      const installed = spawnSync('bash', ['-c', command], {
+        env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+        encoding: 'utf8',
+      });
+      expect(installed.status).toBe(0);
+      expect(installed.stderr).toBe('');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('.mjs hooks are started with node, with the same guard and args', () => {
@@ -209,7 +272,9 @@ describe('buildSettingsJson', () => {
     };
     const result = buildSettingsJson(nodeBaseline, {}, 'retail');
     expect(result.hooks.PreToolUse[0].hooks[0].command).toBe(
-      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.mjs" ] || exit 0;' +
+      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.mjs" ] ||' +
+        ` { echo '${missingMessage('tool-guardian.mjs')}' >&2; exit 2; };` +
+        ` command -v node >/dev/null 2>&1 || { echo '${noNodeMessage}' >&2; exit 2; };` +
         ' node "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.mjs" --strict',
     );
     expect(sessionCommands(result).join('\n')).toContain('--run warm-up.mjs');
@@ -253,6 +318,23 @@ describe('buildSettingsJson', () => {
       ]);
     });
 
+    test('a Stop hook whose script is missing fails open with exit 0', () => {
+      const command = buildSettingsJson(withStop, {}, 'retail').hooks.Stop[0]
+        .hooks[0].command;
+      expect(command).not.toContain('exit 2');
+      const { status, stderr } = runWithoutHooks(command);
+      expect(status).toBe(0);
+      expect(stderr).toBe('');
+    });
+
+    test('the SessionStart hook never blocks', () => {
+      const commands = sessionCommands(
+        buildSettingsJson(withStop, {}, 'retail'),
+      ).join('\n');
+      expect(commands).not.toContain('exit 2');
+      expect(commands).not.toContain('agent-guard');
+    });
+
     test('accepts a compound matcher for PreToolUse', () => {
       const result = buildSettingsJson(withStop, {}, 'retail');
       expect(result.hooks.PreToolUse[0].matcher).toBe('Write|Edit|MultiEdit|NotebookEdit|Bash');
@@ -294,6 +376,20 @@ describe('buildSettingsJson', () => {
     expect(result.hooks.PostToolUse[0].matcher).toBe('Write|Edit');
     expect(result.hooks.PostToolUse[0].hooks[0].command).toContain('check.sh');
     expect(result.hooks.PostToolUse[0].hooks[0].command).toContain('--fast');
+  });
+
+  test('PostToolUse hooks fail open when the script is missing', () => {
+    const clan = {
+      hooks: {
+        PostToolUse: [{ matcher: 'Write|Edit', script: 'hooks/check.mjs' }],
+      },
+    };
+    const command = buildSettingsJson(baseline, clan, 'retail').hooks
+      .PostToolUse[0].hooks[0].command;
+    expect(command).toBe(
+      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/check.mjs" ] || exit 0;' +
+        ' node "${CLAUDE_PROJECT_DIR}/.claude/hooks/check.mjs"',
+    );
   });
 
   test('omits PostToolUse when none is configured', () => {
@@ -364,6 +460,9 @@ hooks:
       script: hooks/tool-guardian.sh
 `;
 
+// The PreToolUse scripts GLOBAL_YAML and CLAN_YAML reference, as present on disk.
+const hookExists = (p) => /\/hooks\/(tool-guardian|retail-lint)\.sh$/.test(p);
+
 const CLAN_YAML = `
 permissions:
   allow:
@@ -395,7 +494,7 @@ describe('syncClanSettings', () => {
 
   describe('platform repo — hasGlobal=true', () => {
     beforeEach(() => {
-      existsSync.mockImplementation((p) => p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml'));
+      existsSync.mockImplementation((p) => hookExists(p) || p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml'));
       readFileSync.mockImplementation((p) => {
         if (p.includes('global/settings.yaml')) return GLOBAL_YAML;
         if (p.includes('config/settings.yaml')) return CLAN_YAML;
@@ -420,7 +519,7 @@ describe('syncClanSettings', () => {
     test('an agent needs its instructions and global/CLAUDE.md', async () => {
       readFileSync.mockImplementation((p) =>
         p.includes('global/settings.yaml') ? `agent: orchestrator\n${GLOBAL_YAML}` : '');
-      existsSync.mockImplementation((p) => p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.endsWith('session-start.mjs')
+      existsSync.mockImplementation((p) => hookExists(p) || p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.endsWith('session-start.mjs')
         || p.includes('agents/orchestrator/instructions.md'));
       await expect(syncClanSettings('/root/agent-registry', [], false, 'platform')).rejects.toThrow(/global\/CLAUDE\.md/);
       expect(upload).not.toHaveBeenCalled();
@@ -429,7 +528,7 @@ describe('syncClanSettings', () => {
     test('checkMainAgent fails on a missing agent instructions file, whatever changed', async () => {
       readFileSync.mockImplementation((p) =>
         p.includes('global/settings.yaml') ? `agent: orchestrator\n${GLOBAL_YAML}` : '');
-      existsSync.mockImplementation((p) => p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('global/CLAUDE.md'));
+      existsSync.mockImplementation((p) => hookExists(p) || p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('global/CLAUDE.md'));
       await expect(checkMainAgent('/root/agent-registry')).rejects.toThrow(/agents\/orchestrator\/instructions\.md/);
       existsSync.mockReturnValue(true);
       await expect(checkMainAgent('/root/agent-registry')).resolves.toBeUndefined();
@@ -440,7 +539,7 @@ describe('syncClanSettings', () => {
         p.includes('global/settings.yaml')
           ? `agent: orchestrator\n${GLOBAL_YAML}`
           : '');
-      existsSync.mockImplementation((p) => !p.includes('config/settings.yaml'));
+      existsSync.mockImplementation((p) => hookExists(p) || !p.includes('config/settings.yaml'));
       await syncClanSettings('/root/agent-registry', [], false, '');
       expect(upload).toHaveBeenCalledWith('/root/agent-registry/global/CLAUDE.md', 'CLAUDE.md');
       const json = JSON.parse(writeFileSync.mock.calls.find((c) => String(c[0]).includes('settings.json'))[1]);
@@ -467,7 +566,7 @@ describe('syncClanSettings', () => {
 
     test('uploads conventions.md to config/<clan>/conventions.md when it exists', async () => {
       existsSync.mockImplementation((p) =>
-        p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml') || p.includes('conventions.md'),
+        hookExists(p) || p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml') || p.includes('conventions.md'),
       );
       await syncClanSettings('/root/agent-registry', [], false, 'platform');
       const calls = upload.mock.calls.map((c) => c[1]);
@@ -482,7 +581,7 @@ describe('syncClanSettings', () => {
 
     test('uploads review.md to config/<clan>/review.md when it exists', async () => {
       existsSync.mockImplementation((p) =>
-        p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml') || p.includes('review.md'),
+        hookExists(p) || p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml') || p.includes('review.md'),
       );
       await syncClanSettings('/root/agent-registry', [], false, 'platform');
       const calls = upload.mock.calls.map((c) => c[1]);
@@ -507,7 +606,7 @@ describe('syncClanSettings', () => {
 
     test('does not delete review.md when config/review.md exists', async () => {
       existsSync.mockImplementation((p) =>
-        p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml') || p.includes('review.md'),
+        hookExists(p) || p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml') || p.includes('review.md'),
       );
       await syncClanSettings('/root/agent-registry', [], false, 'platform');
       const rmCalls = execGcloud.mock.calls.filter((c) => c[0][1] === 'rm').map((c) => c[0][2]);
@@ -550,10 +649,14 @@ describe('syncClanSettings', () => {
       expect(calls).toContain('config/beta/settings.json');
     });
 
-    test('skips clan rebuild when GCS listing fails', async () => {
-      execGcloud.mockRejectedValue(new Error('permission denied'));
+    test('treats an empty config/ in GCS (first publish) as no clans to rebuild', async () => {
+      execGcloud.mockRejectedValue(
+        new Error('The following URLs matched no objects or files:\ngs://extenda-agent-artifacts/config/'),
+      );
       await syncClanSettings('/root/agent-registry', [], false, 'platform');
-      expect(core.warning).toHaveBeenCalledWith(expect.stringContaining('Could not list GCS clans'));
+      const calls = upload.mock.calls.map((c) => c[1]);
+      expect(calls).toContain('config/settings.json');
+      expect(calls).toContain('config/platform/settings.json');
     });
 
     test('deletes stale GCS hook when removed locally', async () => {
@@ -591,7 +694,7 @@ describe('syncClanSettings', () => {
 
   describe('clan repo — hasGlobal=false', () => {
     beforeEach(() => {
-      existsSync.mockImplementation((p) => p.includes('config/settings.yaml'));
+      existsSync.mockImplementation((p) => hookExists(p) || p.includes('config/settings.yaml'));
       readFileSync.mockImplementation((p) => {
         if (p.includes('/tmp/')) return GLOBAL_YAML;
         return CLAN_YAML;
@@ -625,7 +728,7 @@ describe('syncClanSettings', () => {
 
   describe('changed-path filtering', () => {
     beforeEach(() => {
-      existsSync.mockImplementation((p) => p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml'));
+      existsSync.mockImplementation((p) => hookExists(p) || p.endsWith('session-start.mjs') || p.includes('global/settings.yaml') || p.includes('config/settings.yaml'));
       readFileSync.mockImplementation((p) => {
         if (p.includes('global/settings.yaml')) return GLOBAL_YAML;
         return CLAN_YAML;
@@ -657,7 +760,7 @@ describe('syncClanSettings', () => {
 
   describe('dry-run', () => {
     beforeEach(() => {
-      existsSync.mockImplementation((p) => p.includes('config/settings.yaml'));
+      existsSync.mockImplementation((p) => hookExists(p) || p.includes('config/settings.yaml'));
       readFileSync.mockImplementation((p) => {
         if (p.includes('/tmp/')) return GLOBAL_YAML;
         return CLAN_YAML;
@@ -678,7 +781,7 @@ describe('syncClanSettings', () => {
 
   describe('validation', () => {
     test('throws when clan param is falsy', async () => {
-      existsSync.mockImplementation((p) => p.includes('config/settings.yaml'));
+      existsSync.mockImplementation((p) => hookExists(p) || p.includes('config/settings.yaml'));
       readFileSync.mockImplementation((p) => {
         if (p.includes('/tmp/')) return GLOBAL_YAML;
         return 'permissions:\n  allow: []\n';
@@ -687,6 +790,238 @@ describe('syncClanSettings', () => {
       await expect(syncClanSettings('/root/agent-registry', [], false, '')).rejects.toThrow(
         'Clan name could not be determined',
       );
+    });
+  });
+
+  describe('PreToolUse scripts must be published', () => {
+    const lsHooks = ['storage', 'ls', 'gs://extenda-agent-artifacts/hooks/'];
+    const publishedHooks = (...names) =>
+      execGcloud.mockImplementation((args) =>
+        Promise.resolve(
+          args.join(' ') === lsHooks.join(' ')
+            ? names.map((n) => `gs://extenda-agent-artifacts/hooks/${n}\n`).join('')
+            : '',
+        ),
+      );
+
+    test('a global PreToolUse script missing from global/hooks/ fails before uploading anything', async () => {
+      existsSync.mockImplementation(
+        (p) => p.endsWith('session-start.mjs') || p.includes('global/settings.yaml'),
+      );
+      readFileSync.mockImplementation((p) => (p.includes('global/settings.yaml') ? GLOBAL_YAML : ''));
+      await expect(
+        syncClanSettings('/root/agent-registry', [], false, ''),
+      ).rejects.toThrow(
+        'global/settings.yaml: PreToolUse script tool-guardian.sh does not exist in agent-registry/global/hooks/',
+      );
+      expect(upload).not.toHaveBeenCalled();
+    });
+
+    describe('clan repo', () => {
+      beforeEach(() => {
+        readFileSync.mockImplementation((p) => (p.includes('/tmp/') ? GLOBAL_YAML : CLAN_YAML));
+      });
+
+      test('a clan PreToolUse script in neither config/hooks/ nor the global hooks fails before uploading', async () => {
+        existsSync.mockImplementation((p) => p.includes('config/settings.yaml'));
+        publishedHooks('tool-guardian.sh');
+        await expect(
+          syncClanSettings('/root/agent-registry', [], false, 'retail'),
+        ).rejects.toThrow(
+          'config/settings.yaml: PreToolUse script retail-lint.sh does not exist in agent-registry/config/hooks/ or the global hooks',
+        );
+        expect(upload).not.toHaveBeenCalled();
+      });
+
+      test('fails when the global hooks cannot be listed to check a script', async () => {
+        existsSync.mockImplementation((p) => p.includes('config/settings.yaml'));
+        execGcloud.mockImplementation((args) =>
+          args.join(' ') === lsHooks.join(' ')
+            ? Promise.reject(new Error('permission denied'))
+            : Promise.resolve(''),
+        );
+        await expect(
+          syncClanSettings('/root/agent-registry', [], false, 'retail'),
+        ).rejects.toThrow(/Could not list the global hooks in GCS.*retail-lint\.sh/);
+        expect(upload).not.toHaveBeenCalled();
+      });
+
+      test('passes when the script is in config/hooks/, without listing the global hooks', async () => {
+        existsSync.mockImplementation(
+          (p) => p.includes('config/settings.yaml') || p.endsWith('/config/hooks/retail-lint.sh'),
+        );
+        await syncClanSettings('/root/agent-registry', [], false, 'retail');
+        expect(execGcloud).not.toHaveBeenCalledWith(lsHooks, 'gcloud', true);
+        expect(upload.mock.calls.map((c) => c[1])).toContain('config/retail/settings.json');
+      });
+
+      test('passes when the script is a published global hook', async () => {
+        existsSync.mockImplementation((p) => p.includes('config/settings.yaml'));
+        publishedHooks('tool-guardian.sh', 'retail-lint.sh');
+        await syncClanSettings('/root/agent-registry', [], false, 'retail');
+        expect(upload.mock.calls.map((c) => c[1])).toContain('config/retail/settings.json');
+      });
+    });
+
+    test('in the platform repo a clan script may be one of global/hooks/', async () => {
+      existsSync.mockImplementation(
+        (p) =>
+          p.endsWith('session-start.mjs') ||
+          p.includes('global/settings.yaml') ||
+          p.includes('config/settings.yaml') ||
+          /\/global\/hooks\/(tool-guardian|retail-lint)\.sh$/.test(p),
+      );
+      readFileSync.mockImplementation((p) =>
+        p.includes('global/settings.yaml') ? GLOBAL_YAML : CLAN_YAML,
+      );
+      await syncClanSettings('/root/agent-registry', [], false, 'platform');
+      expect(upload.mock.calls.map((c) => c[1])).toContain('config/platform/settings.json');
+    });
+
+    describe('global publish and the published clans', () => {
+      // A published clan whose PreToolUse entry uses removed.sh, which is no longer in global/hooks/.
+      const ALPHA_YAML = 'hooks:\n  PreToolUse:\n    - matcher: Bash\n      script: hooks/removed.sh\n';
+      const gcs = (alphaHooks) =>
+        execGcloud.mockImplementation((args) => {
+          const cmd = args.join(' ');
+          if (cmd === 'storage ls gs://extenda-agent-artifacts/config/') {
+            return Promise.resolve('gs://extenda-agent-artifacts/config/alpha/\n');
+          }
+          if (cmd === 'storage ls gs://extenda-agent-artifacts/hooks/alpha/') {
+            return Promise.resolve(
+              alphaHooks.map((n) => `gs://extenda-agent-artifacts/hooks/alpha/${n}\n`).join(''),
+            );
+          }
+          if (cmd === 'storage ls gs://extenda-agent-artifacts/hooks/') {
+            return Promise.resolve(
+              'gs://extenda-agent-artifacts/hooks/tool-guardian.sh\n' +
+                'gs://extenda-agent-artifacts/hooks/removed.sh\n',
+            );
+          }
+          return Promise.resolve('');
+        });
+
+      beforeEach(() => {
+        existsSync.mockImplementation(
+          (p) =>
+            p.endsWith('session-start.mjs') ||
+            p.includes('global/settings.yaml') ||
+            p.endsWith('/global/hooks/tool-guardian.sh'),
+        );
+        readFileSync.mockImplementation((p) => {
+          if (p.includes('global/settings.yaml')) return GLOBAL_YAML;
+          if (p.includes('clan-yaml-alpha')) return ALPHA_YAML;
+          return '';
+        });
+      });
+
+      test('fails before deleting hooks or rebuilding when a clan PreToolUse script would be gone', async () => {
+        gcs([]);
+        await expect(
+          syncClanSettings('/root/agent-registry', [], false, ''),
+        ).rejects.toThrow(
+          /Clan PreToolUse scripts would be missing after this publish: alpha \(removed\.sh\)/,
+        );
+        expect(upload).not.toHaveBeenCalled();
+        expect(execGcloud).not.toHaveBeenCalledWith(
+          expect.arrayContaining(['rm']),
+          expect.anything(),
+          expect.anything(),
+        );
+      });
+
+      test('passes and rebuilds the clan when its script is in hooks/<clan>/ in GCS', async () => {
+        gcs(['removed.sh']);
+        await syncClanSettings('/root/agent-registry', [], false, '');
+        expect(upload.mock.calls.map((c) => c[1])).toContain('config/alpha/settings.json');
+        // The stale global hook is still deleted, which is safe because alpha has its own copy.
+        expect(execGcloud).toHaveBeenCalledWith(
+          ['storage', 'rm', 'gs://extenda-agent-artifacts/hooks/removed.sh'],
+          'gcloud',
+          true,
+        );
+      });
+
+      const expectNothingChanged = () => {
+        expect(upload).not.toHaveBeenCalled();
+        expect(execGcloud).not.toHaveBeenCalledWith(
+          expect.arrayContaining(['rm']),
+          expect.anything(),
+          expect.anything(),
+        );
+      };
+
+      test('fails before syncing any hook when config/ cannot be listed', async () => {
+        execGcloud.mockImplementation((args) =>
+          args.join(' ') === 'storage ls gs://extenda-agent-artifacts/config/'
+            ? Promise.reject(new Error('permission denied'))
+            : Promise.resolve(''),
+        );
+        await expect(
+          syncClanSettings('/root/agent-registry', [], false, ''),
+        ).rejects.toThrow(/Could not list the published clans in GCS to check them: permission denied/);
+        expectNothingChanged();
+      });
+
+      test('fails before syncing any hook when a clan settings.yaml cannot be fetched', async () => {
+        gcs(['removed.sh']);
+        const listing = execGcloud.getMockImplementation();
+        execGcloud.mockImplementation((args) =>
+          args[1] === 'cp' && args[2].endsWith('/config/alpha/settings.yaml')
+            ? Promise.reject(new Error('503 Service Unavailable'))
+            : listing(args),
+        );
+        await expect(
+          syncClanSettings('/root/agent-registry', [], false, ''),
+        ).rejects.toThrow(/Could not fetch config\/alpha\/settings\.yaml from GCS to check the clan: 503/);
+        expectNothingChanged();
+      });
+
+      describe('the clan published in the same run', () => {
+        // The platform clan moves removed.sh from global/hooks/ to its own config/hooks/ in one
+        // commit: GCS still has its old settings.yaml and no hooks/platform/removed.sh.
+        beforeEach(() => {
+          readFileSync.mockImplementation((p) => {
+            if (p.includes('global/settings.yaml')) return GLOBAL_YAML;
+            return ALPHA_YAML; // the local config/settings.yaml and the published copy
+          });
+          execGcloud.mockImplementation((args) =>
+            Promise.resolve(
+              args.join(' ') === 'storage ls gs://extenda-agent-artifacts/config/'
+                ? 'gs://extenda-agent-artifacts/config/platform/\n'
+                : '',
+            ),
+          );
+        });
+
+        test('is checked against its local config/hooks/, so a hook can move there in one commit', async () => {
+          existsSync.mockImplementation(
+            (p) =>
+              p.endsWith('session-start.mjs') ||
+              p.includes('global/settings.yaml') ||
+              p.includes('config/settings.yaml') ||
+              p.endsWith('/global/hooks/tool-guardian.sh') ||
+              p.endsWith('/config/hooks/removed.sh'),
+          );
+          await syncClanSettings('/root/agent-registry', [], false, 'platform');
+          // GCS has no hooks/platform/removed.sh, so this passes only because of the local copy.
+          expect(upload.mock.calls.map((c) => c[1])).toContain('config/platform/settings.json');
+        });
+
+        test('fails when the script is in neither global/hooks/ nor its local config/hooks/', async () => {
+          existsSync.mockImplementation(
+            (p) =>
+              p.endsWith('session-start.mjs') ||
+              p.includes('global/settings.yaml') ||
+              p.includes('config/settings.yaml') ||
+              p.endsWith('/global/hooks/tool-guardian.sh'),
+          );
+          await expect(
+            syncClanSettings('/root/agent-registry', [], false, 'platform'),
+          ).rejects.toThrow(/would be missing after this publish: platform \(removed\.sh\)/);
+          expectNothingChanged();
+        });
+      });
     });
   });
 
