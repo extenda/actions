@@ -103214,7 +103214,7 @@ var hookCommand = /* @__PURE__ */ __name((entry, event) => {
   if (!FAIL_CLOSED_EVENTS.has(event)) {
     return `[ -f ${script} ] || exit 0; ${call}`;
   }
-  const block = /* @__PURE__ */ __name((message) => `{ echo '${message}' >&2; exit 2; }`, "block");
+  const block = /* @__PURE__ */ __name((message) => `{ echo ${shellQuote(message)} >&2; exit 2; }`, "block");
   const missing = block(
     `agent-guard: .claude/hooks/${name} is missing, so this tool call is blocked. Start a new session so the SessionStar\
 t sync installs the hooks (needs gcloud auth login and node).`

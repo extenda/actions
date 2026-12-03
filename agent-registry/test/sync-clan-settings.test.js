@@ -228,6 +228,40 @@ describe('buildSettingsJson', () => {
     expect(stdout).toBe('');
   });
 
+  test('a PreToolUse hook with an apostrophe in its name parses, runs when installed and blocks when missing', async () => {
+    const fs = await vi.importActual('node:fs');
+    const os = await vi.importActual('node:os');
+    const nodePath = await vi.importActual('node:path');
+    const name = "team's-guard.sh";
+    const cfg = {
+      bootstrap: 'hooks/session-start.mjs',
+      hooks: { PreToolUse: [{ matcher: 'Bash', script: `hooks/${name}` }] },
+    };
+    expect(validate(cfg, globalSchema).valid).toBe(true);
+    const command = buildSettingsJson(cfg, {}, 'retail').hooks.PreToolUse[0]
+      .hooks[0].command;
+
+    expect(spawnSync('bash', ['-n', '-c', command]).status).toBe(0);
+
+    const missing = runWithoutHooks(command);
+    expect(missing.status).toBe(2);
+    expect(missing.stderr.trim()).toBe(missingMessage(name));
+
+    const dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'agent-guard-'));
+    try {
+      fs.mkdirSync(nodePath.join(dir, '.claude', 'hooks'), { recursive: true });
+      fs.writeFileSync(nodePath.join(dir, '.claude', 'hooks', name), 'exit 0\n');
+      const installed = spawnSync('bash', ['-c', command], {
+        env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+        encoding: 'utf8',
+      });
+      expect(installed.status).toBe(0);
+      expect(installed.stderr).toBe('');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('.mjs hooks are started with node, with the same guard and args', () => {
     const nodeBaseline = {
       bootstrap: 'hooks/session-start.mjs',

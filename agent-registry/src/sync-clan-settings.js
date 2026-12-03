@@ -80,7 +80,7 @@ const hookCommand = (entry, event) => {
   if (!FAIL_CLOSED_EVENTS.has(event)) {
     return `[ -f ${script} ] || exit 0; ${call}`;
   }
-  const block = (message) => `{ echo '${message}' >&2; exit 2; }`;
+  const block = (message) => `{ echo ${shellQuote(message)} >&2; exit 2; }`;
   const missing = block(
     `agent-guard: .claude/hooks/${name} is missing, so this tool call is blocked. ` +
       'Start a new session so the SessionStart sync installs the hooks (needs gcloud auth login and node).',
