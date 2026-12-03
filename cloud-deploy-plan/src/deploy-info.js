@@ -3,6 +3,7 @@ import axios from 'axios';
 
 import { imageTag as collectorVersion } from '../../cloud-deploy/src/manifests/collector-sidecar.js';
 import { securityVersion } from '../../cloud-deploy/src/manifests/security-sidecar.js';
+import { getCanaryConfig } from '../../cloud-deploy/src/utils/canary-config.js';
 
 const readProperty = (object, propertyName, defaultValue) => {
   if (propertyName in object) {
@@ -85,14 +86,17 @@ const getDeployInfo = async (service, projectId, bearerToken) => {
     .then((response) => {
       const data = response.data;
       core.info(`Deploy info returned:\n${JSON.stringify(data, null, 2)}`);
-      const {
-        'cloud-run': {
-          traffic: { 'serve-traffic': serveTraffic = true } = {},
-        } = {},
-      } = service;
+      const { 'cloud-run': cloudRun } = service;
+      const { traffic: { 'serve-traffic': serveTraffic = true } = {} } =
+        cloudRun || {};
+      // Automatic canary applies to Cloud Run only.
+      const { enabled, steps, slackChannel } = getCanaryConfig(
+        cloudRun?.traffic?.canary,
+      );
       return {
         ...data,
-        serveTraffic,
+        serveTraffic: enabled ? false : serveTraffic,
+        canary: { enabled, steps, slackChannel },
       };
     })
     .catch((err) => {

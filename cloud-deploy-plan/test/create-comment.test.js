@@ -108,3 +108,40 @@ test('It can create a comment for canary', () => {
   });
   expect(comment).toContain('> [!NOTE]');
 });
+
+test('It can create a comment for automatic canary', () => {
+  const comment = createComment('cloud-deploy.yaml', {
+    serviceName: 'checkout-service-manager-api',
+    updates: false,
+    serveTraffic: false,
+    canary: { enabled: true, steps: [10, 25, 50, 75, 100] },
+  });
+  expect(comment).toContain('> [!NOTE]');
+  expect(comment).toContain('Automatic canary');
+  expect(comment).toContain('10% → 25% → 50% → 75% → 100%');
+  expect(comment).toContain('operations.retailsvc.com');
+  expect(comment).toContain('first deploy');
+  expect(comment).not.toContain('CAUTION');
+  expect(comment).not.toContain('Slack');
+});
+
+test('It shows the Slack channel for automatic canary', () => {
+  const comment = createComment('cloud-deploy.yaml', {
+    serviceName: 'checkout-service-manager-api',
+    updates: false,
+    serveTraffic: false,
+    canary: { enabled: true, steps: [20, 100], slackChannel: 'my-alerts' },
+  });
+  expect(comment).toContain('20% → 100%');
+  expect(comment).toContain('`my-alerts`');
+});
+
+test('It keeps the CAUTION when canary is disabled', () => {
+  const comment = createComment('cloud-deploy.yaml', {
+    serviceName: 'checkout-service-manager-api',
+    updates: false,
+    serveTraffic: true,
+    canary: { enabled: false, steps: [10, 25, 50, 75, 100] },
+  });
+  expect(comment).toContain('> [!CAUTION]');
+});

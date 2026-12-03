@@ -79,6 +79,9 @@ const paths = (paths) => {
   return [];
 };
 
+const OPERATIONS_HUB =
+  'https://operations.retailsvc.com/ui/platform/service-manager';
+
 const createComment = (filename, deployInfo) => {
   const comment = [...appendJson(filename, deployInfo)];
   const serviceName = `\`${deployInfo.serviceName}\``;
@@ -126,7 +129,22 @@ const createComment = (filename, deployInfo) => {
   }
 
   comment.push('');
-  if (deployInfo.serveTraffic) {
+  if (deployInfo.canary?.enabled) {
+    const { steps = [], slackChannel } = deployInfo.canary;
+    comment.push('> [!NOTE]');
+    comment.push(
+      '> Automatic canary is used for the new deployment. Traffic starts at 0% and is rolled out in steps: ' +
+        `${steps.map((s) => `${s}%`).join(' → ')}. Follow the rollout in the [Operations Hub](${OPERATIONS_HUB}).`,
+    );
+    if (slackChannel) {
+      comment.push(
+        `> Notifications are sent to Slack channel \`${slackChannel}\`.`,
+      );
+    }
+    comment.push(
+      '> The first deploy of a service skips canary and serves 100% traffic immediately.',
+    );
+  } else if (deployInfo.serveTraffic) {
     comment.push('> [!CAUTION]');
     comment.push('> Traffic will be served immediately to a new deployment.');
   } else {
