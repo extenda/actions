@@ -212,6 +212,72 @@ export const buildSettingsJson = (baseline, clanConfig, clanName) => {
   };
 };
 
+// The direct children of gs://<bucket>/<gcsPrefix>/ (no subdirectories). Throws when the listing fails.
+const listGcsFiles = async (gcsPrefix) => {
+  const lsOut = await execGcloud(['storage', 'ls', `${GCS}/${gcsPrefix}/`], 'gcloud', true);
+  return (lsOut || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('gs://') && !l.endsWith('/'))
+    .map((l) => l.replace(`gs://${GCS_BUCKET}/${gcsPrefix}/`, ''))
+    .filter(Boolean);
+};
+
+// PreToolUse hooks fail closed, so a settings.json whose PreToolUse script is never uploaded would
+// block every matching tool call in every syncing repo, and a new session cannot fix it.
+// Returns the PreToolUse script names for which `exists(name)` is false.
+const missingPreToolUseScripts = (config, exists) =>
+  (config?.hooks?.PreToolUse ?? [])
+    .map((e) => filename(e.script))
+    .filter((name) => !exists(name));
+
+const preToolUseError = (file, missing, where) =>
+  new Error(
+    `${file}: PreToolUse script ${missing.join(', ')} does not exist in ${where}. ` +
+      'A PreToolUse hook whose script is missing blocks every matching tool call.',
+  );
+
+// Global PreToolUse scripts must be in global/hooks/, which is uploaded to hooks/.
+const checkGlobalPreToolUseScripts = (registryRoot, globalConfig) => {
+  const dir = path.join(registryRoot, 'global', 'hooks');
+  const missing = missingPreToolUseScripts(globalConfig, (name) => existsSync(path.join(dir, name)));
+  if (missing.length) {
+    throw preToolUseError('global/settings.yaml', missing, 'agent-registry/global/hooks/');
+  }
+};
+
+// Clan PreToolUse scripts must be in the clan's config/hooks/ or be a global hook: global/hooks/
+// in the platform repo, otherwise the hooks published to gs://<bucket>/hooks/.
+const checkClanPreToolUseScripts = async (registryRoot, clanConfig, hasGlobal) => {
+  const clanDir = path.join(registryRoot, 'config', 'hooks');
+  const globalDir = path.join(registryRoot, 'global', 'hooks');
+  let missing = missingPreToolUseScripts(
+    clanConfig,
+    (name) =>
+      existsSync(path.join(clanDir, name)) ||
+      (hasGlobal && existsSync(path.join(globalDir, name))),
+  );
+  if (missing.length && !hasGlobal) {
+    let published;
+    try {
+      published = new Set(await listGcsFiles('hooks'));
+    } catch (e) {
+      throw new Error(
+        `Could not list the global hooks in GCS to check the PreToolUse scripts ${missing.join(', ')}: ${e.message}`,
+        { cause: e },
+      );
+    }
+    missing = missing.filter((name) => !published.has(name));
+  }
+  if (missing.length) {
+    throw preToolUseError(
+      'config/settings.yaml',
+      missing,
+      'agent-registry/config/hooks/ or the global hooks',
+    );
+  }
+};
+
 const syncFiles = async (localDir, gcsPrefix, dryRun) => {
   const localFiles = existsSync(localDir)
     ? fg.sync('**/*', { cwd: localDir, onlyFiles: true })
@@ -231,13 +297,7 @@ const syncFiles = async (localDir, gcsPrefix, dryRun) => {
   // Delete GCS objects no longer present locally (non-recursive — subdirs owned by other clans are untouched)
   let gcsFiles;
   try {
-    const lsOut = await execGcloud(['storage', 'ls', `${GCS}/${gcsPrefix}/`], 'gcloud', true);
-    gcsFiles = (lsOut || '')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.startsWith('gs://') && !l.endsWith('/'))
-      .map((l) => l.replace(`gs://${GCS_BUCKET}/${gcsPrefix}/`, ''))
-      .filter(Boolean);
+    gcsFiles = await listGcsFiles(gcsPrefix);
   } catch {
     return; // prefix not in GCS yet — nothing to delete
   }
@@ -364,6 +424,7 @@ export const syncClanSettings = async (registryRoot, changedPaths, dryRun, clan)
         `global/settings.yaml: bootstrap ${bootstrap} does not exist in agent-registry/global/`,
       );
     }
+    checkGlobalPreToolUseScripts(registryRoot, globalConfig);
 
     await syncFiles(path.join(registryRoot, 'global', 'hooks'), 'hooks', dryRun);
     await syncFiles(path.join(registryRoot, 'global', 'commands'), 'commands', dryRun);
@@ -486,6 +547,8 @@ export const syncClanSettings = async (registryRoot, changedPaths, dryRun, clan)
       );
     }
   }
+
+  await checkClanPreToolUseScripts(registryRoot, clanConfig, hasGlobal);
 
   const merged = buildSettingsJson(baseline, clanConfig, clanName);
 

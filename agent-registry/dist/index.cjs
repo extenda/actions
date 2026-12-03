@@ -103318,6 +103318,53 @@ var buildSettingsJson = /* @__PURE__ */ __name((baseline, clanConfig, clanName) 
     }
   };
 }, "buildSettingsJson");
+var listGcsFiles = /* @__PURE__ */ __name(async (gcsPrefix) => {
+  const lsOut = await execGcloud(["storage", "ls", `${GCS2}/${gcsPrefix}/`], "gcloud", true);
+  return (lsOut || "").split("\n").map((l3) => l3.trim()).filter((l3) => l3.startsWith("gs://") && !l3.endsWith("/")).map(
+  (l3) => l3.replace(`gs://${GCS_BUCKET2}/${gcsPrefix}/`, "")).filter(Boolean);
+}, "listGcsFiles");
+var missingPreToolUseScripts = /* @__PURE__ */ __name((config, exists2) => (config?.hooks?.PreToolUse ?? []).map((e) => filename(
+e.script)).filter((name) => !exists2(name)), "missingPreToolUseScripts");
+var preToolUseError = /* @__PURE__ */ __name((file, missing, where2) => new Error(
+  `${file}: PreToolUse script ${missing.join(", ")} does not exist in ${where2}. A PreToolUse hook whose script is missi\
+ng blocks every matching tool call.`
+), "preToolUseError");
+var checkGlobalPreToolUseScripts = /* @__PURE__ */ __name((registryRoot, globalConfig) => {
+  const dir = import_node_path8.default.join(registryRoot, "global", "hooks");
+  const missing = missingPreToolUseScripts(globalConfig, (name) => (0, import_node_fs9.existsSync)(import_node_path8.default.
+  join(dir, name)));
+  if (missing.length) {
+    throw preToolUseError("global/settings.yaml", missing, "agent-registry/global/hooks/");
+  }
+}, "checkGlobalPreToolUseScripts");
+var checkClanPreToolUseScripts = /* @__PURE__ */ __name(async (registryRoot, clanConfig, hasGlobal) => {
+  const clanDir = import_node_path8.default.join(registryRoot, "config", "hooks");
+  const globalDir = import_node_path8.default.join(registryRoot, "global", "hooks");
+  let missing = missingPreToolUseScripts(
+    clanConfig,
+    (name) => (0, import_node_fs9.existsSync)(import_node_path8.default.join(clanDir, name)) || hasGlobal && (0, import_node_fs9.existsSync)(
+    import_node_path8.default.join(globalDir, name))
+  );
+  if (missing.length && !hasGlobal) {
+    let published;
+    try {
+      published = new Set(await listGcsFiles("hooks"));
+    } catch (e) {
+      throw new Error(
+        `Could not list the global hooks in GCS to check the PreToolUse scripts ${missing.join(", ")}: ${e.message}`,
+        { cause: e }
+      );
+    }
+    missing = missing.filter((name) => !published.has(name));
+  }
+  if (missing.length) {
+    throw preToolUseError(
+      "config/settings.yaml",
+      missing,
+      "agent-registry/config/hooks/ or the global hooks"
+    );
+  }
+}, "checkClanPreToolUseScripts");
 var syncFiles = /* @__PURE__ */ __name(async (localDir, gcsPrefix, dryRun) => {
   const localFiles = (0, import_node_fs9.existsSync)(localDir) ? import_fast_glob3.default.sync("**/*", { cwd: localDir,
   onlyFiles: true }) : [];
@@ -103333,9 +103380,7 @@ var syncFiles = /* @__PURE__ */ __name(async (localDir, gcsPrefix, dryRun) => {
   }
   let gcsFiles;
   try {
-    const lsOut = await execGcloud(["storage", "ls", `${GCS2}/${gcsPrefix}/`], "gcloud", true);
-    gcsFiles = (lsOut || "").split("\n").map((l3) => l3.trim()).filter((l3) => l3.startsWith("gs://") && !l3.endsWith("/")).
-    map((l3) => l3.replace(`gs://${GCS_BUCKET2}/${gcsPrefix}/`, "")).filter(Boolean);
+    gcsFiles = await listGcsFiles(gcsPrefix);
   } catch {
     return;
   }
@@ -103437,6 +103482,7 @@ agent-registry/${prefix2}`)), "affected");
         `global/settings.yaml: bootstrap ${bootstrap} does not exist in agent-registry/global/`
       );
     }
+    checkGlobalPreToolUseScripts(registryRoot, globalConfig);
     await syncFiles(import_node_path8.default.join(registryRoot, "global", "hooks"), "hooks", dryRun);
     await syncFiles(import_node_path8.default.join(registryRoot, "global", "commands"), "commands", dryRun);
     const rulesPath = import_node_path8.default.join(registryRoot, "global", "CLAUDE.md");
@@ -103540,6 +103586,7 @@ agent-registry/${prefix2}`)), "affected");
       );
     }
   }
+  await checkClanPreToolUseScripts(registryRoot, clanConfig, hasGlobal);
   const merged = buildSettingsJson(baseline, clanConfig, clanName);
   if (dryRun) {
     info(`[dry-run] Would upload settings.json \u2192 gs://${GCS_BUCKET2}/config/${clanName}/settings.json`);
