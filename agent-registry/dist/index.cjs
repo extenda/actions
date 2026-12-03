@@ -103365,13 +103365,16 @@ var checkClanPreToolUseScripts = /* @__PURE__ */ __name(async (registryRoot, cla
     );
   }
 }, "checkClanPreToolUseScripts");
+var NO_OBJECTS = /matched no objects/;
 var fetchPublishedClans = /* @__PURE__ */ __name(async () => {
   let lsOutput;
   try {
     lsOutput = await execGcloud(["storage", "ls", `${GCS2}/config/`], "gcloud", true);
   } catch (e) {
-    warning(`Could not list GCS clans for rebuild: ${e.message}`);
-    return [];
+    if (NO_OBJECTS.test(e.message)) return [];
+    throw new Error(`Could not list the published clans in GCS to check them: ${e.message}`, {
+      cause: e
+    });
   }
   const clanNames = (lsOutput || "").split("\n").map((l3) => l3.trim()).filter((l3) => l3.endsWith("/") && l3.includes("\
 /config/")).map((l3) => l3.replace(/.*\/config\/([^/]+)\/$/, "$1")).filter(Boolean);
@@ -103386,7 +103389,10 @@ var fetchPublishedClans = /* @__PURE__ */ __name(async () => {
       );
       clans.push({ clanName, clanConfig: load((0, import_node_fs9.readFileSync)(tmpYamlPath, "utf8")) });
     } catch (e) {
-      warning(`Skipped rebuilding ${clanName}: ${e.message}`);
+      throw new Error(
+        `Could not fetch config/${clanName}/settings.yaml from GCS to check the clan: ${e.message}`,
+        { cause: e }
+      );
     } finally {
       try {
         (0, import_node_fs9.unlinkSync)(tmpYamlPath);
@@ -103398,15 +103404,28 @@ var fetchPublishedClans = /* @__PURE__ */ __name(async () => {
 }, "fetchPublishedClans");
 var checkPublishedClanPreToolUseScripts = /* @__PURE__ */ __name(async (registryRoot, clans) => {
   const globalDir = import_node_path8.default.join(registryRoot, "global", "hooks");
+  const localClanDir = import_node_path8.default.join(registryRoot, "config", "hooks");
   const problems = [];
-  for (const { clanName, clanConfig } of clans) {
-    let missing = missingPreToolUseScripts(clanConfig, (name) => (0, import_node_fs9.existsSync)(import_node_path8.default.
-    join(globalDir, name)));
-    if (!missing.length) continue;
+  for (const { clanName, clanConfig, local } of clans) {
+    let missing = missingPreToolUseScripts(
+      clanConfig,
+      (name) => (0, import_node_fs9.existsSync)(import_node_path8.default.join(globalDir, name)) || local && (0, import_node_fs9.existsSync)(
+      import_node_path8.default.join(localClanDir, name))
+    );
+    if (!missing.length || local) {
+      if (missing.length) problems.push(`${clanName} (${missing.join(", ")})`);
+      continue;
+    }
     let clanHooks;
     try {
       clanHooks = new Set(await listGcsFiles(`hooks/${clanName}`));
-    } catch {
+    } catch (e) {
+      if (!NO_OBJECTS.test(e.message)) {
+        throw new Error(
+          `Could not list hooks/${clanName}/ in GCS to check the clan: ${e.message}`,
+          { cause: e }
+        );
+      }
       clanHooks = /* @__PURE__ */ new Set();
     }
     missing = missing.filter((name) => !clanHooks.has(name));
@@ -103414,9 +103433,9 @@ var checkPublishedClanPreToolUseScripts = /* @__PURE__ */ __name(async (registry
   }
   if (problems.length) {
     throw new Error(
-      `Published clan PreToolUse scripts would be missing after this publish: ${problems.join("; ")}. They are in neithe\
-r agent-registry/global/hooks/ nor the clan's hooks/<clan>/ in GCS, and a PreToolUse hook whose script is missing blocks\
- every matching tool call.`
+      `Clan PreToolUse scripts would be missing after this publish: ${problems.join("; ")}. They are in neither agent-re\
+gistry/global/hooks/ nor the clan's own hooks, and a PreToolUse hook whose script is missing blocks every matching tool \
+call.`
     );
   }
 }, "checkPublishedClanPreToolUseScripts");
@@ -103526,6 +103545,7 @@ var syncClanSettings = /* @__PURE__ */ __name(async (registryRoot, changedPaths,
   if (!hasGlobal && !hasClan && !clan) return;
   const affected = /* @__PURE__ */ __name((prefix2) => !changedPaths.length || changedPaths.some((p2) => p2.startsWith(`\
 agent-registry/${prefix2}`)), "affected");
+  const clanSectionRuns = Boolean(clan) && (!hasClan || affected("config/"));
   if (hasGlobal && affected("global/")) {
     await checkMainAgent(registryRoot);
     startGroup("Global baseline");
@@ -103538,7 +103558,18 @@ agent-registry/${prefix2}`)), "affected");
       );
     }
     checkGlobalPreToolUseScripts(registryRoot, globalConfig);
-    const publishedClans = await fetchPublishedClans();
+    let localClan;
+    if (clanSectionRuns) {
+      let localConfig = {};
+      if (hasClan) {
+        localConfig = load((0, import_node_fs9.readFileSync)(clanYamlPath, "utf8"));
+        validateSettings("config/settings.yaml", localConfig, clan_settings_schema_default);
+      }
+      localClan = { clanName: clan, clanConfig: localConfig, local: true };
+    }
+    const publishedClans = (await fetchPublishedClans()).map(
+      (c3) => localClan && c3.clanName === localClan.clanName ? localClan : c3
+    );
     await checkPublishedClanPreToolUseScripts(registryRoot, publishedClans);
     await syncFiles(import_node_path8.default.join(registryRoot, "global", "hooks"), "hooks", dryRun);
     await syncFiles(import_node_path8.default.join(registryRoot, "global", "commands"), "commands", dryRun);

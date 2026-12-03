@@ -278,15 +278,21 @@ const checkClanPreToolUseScripts = async (registryRoot, clanConfig, hasGlobal) =
   }
 };
 
-// The clans that pushed config/<clan>/settings.yaml, with their parsed settings. A clan whose
-// settings.yaml cannot be fetched is skipped with a warning; a failed listing (no clan yet) returns [].
+// gcloud storage reports an empty prefix as "The following URLs matched no objects or files".
+const NO_OBJECTS = /matched no objects/;
+
+// The clans that pushed config/<clan>/settings.yaml, with their parsed settings. Only an empty
+// config/ (the first publish) means no clans. Any other listing error, or a clan settings.yaml
+// that cannot be fetched, throws: the clans could not be checked before the global hooks change.
 const fetchPublishedClans = async () => {
   let lsOutput;
   try {
     lsOutput = await execGcloud(['storage', 'ls', `${GCS}/config/`], 'gcloud', true);
   } catch (e) {
-    core.warning(`Could not list GCS clans for rebuild: ${e.message}`);
-    return [];
+    if (NO_OBJECTS.test(e.message)) return [];
+    throw new Error(`Could not list the published clans in GCS to check them: ${e.message}`, {
+      cause: e,
+    });
   }
   const clanNames = (lsOutput || '')
     .split('\n')
@@ -306,7 +312,10 @@ const fetchPublishedClans = async () => {
       );
       clans.push({ clanName, clanConfig: load(readFileSync(tmpYamlPath, 'utf8')) });
     } catch (e) {
-      core.warning(`Skipped rebuilding ${clanName}: ${e.message}`);
+      throw new Error(
+        `Could not fetch config/${clanName}/settings.yaml from GCS to check the clan: ${e.message}`,
+        { cause: e },
+      );
     } finally {
       try { unlinkSync(tmpYamlPath); } catch { /* ignore */ }
     }
@@ -315,19 +324,35 @@ const fetchPublishedClans = async () => {
 };
 
 // A global publish deletes every published global hook that is no longer in global/hooks/ and
-// rebuilds every clan's settings.json. Fails when a published clan's PreToolUse script is in
-// neither global/hooks/ nor that clan's hooks/<clan>/ in GCS, so no clan gets a blocking hook
-// whose script is gone.
+// rebuilds every clan's settings.json. Fails when a clan's PreToolUse script is in neither
+// global/hooks/ nor that clan's own hooks, so no clan gets a blocking hook whose script is gone.
+// A clan's own hooks are hooks/<clan>/ in GCS, except for a clan marked `local`: this run uploads
+// its settings.yaml and config/hooks/, so it is checked against those local files.
 const checkPublishedClanPreToolUseScripts = async (registryRoot, clans) => {
   const globalDir = path.join(registryRoot, 'global', 'hooks');
+  const localClanDir = path.join(registryRoot, 'config', 'hooks');
   const problems = [];
-  for (const { clanName, clanConfig } of clans) {
-    let missing = missingPreToolUseScripts(clanConfig, (name) => existsSync(path.join(globalDir, name)));
-    if (!missing.length) continue;
+  for (const { clanName, clanConfig, local } of clans) {
+    let missing = missingPreToolUseScripts(
+      clanConfig,
+      (name) =>
+        existsSync(path.join(globalDir, name)) ||
+        (local && existsSync(path.join(localClanDir, name))),
+    );
+    if (!missing.length || local) {
+      if (missing.length) problems.push(`${clanName} (${missing.join(', ')})`);
+      continue;
+    }
     let clanHooks;
     try {
       clanHooks = new Set(await listGcsFiles(`hooks/${clanName}`));
-    } catch {
+    } catch (e) {
+      if (!NO_OBJECTS.test(e.message)) {
+        throw new Error(
+          `Could not list hooks/${clanName}/ in GCS to check the clan: ${e.message}`,
+          { cause: e },
+        );
+      }
       clanHooks = new Set();
     }
     missing = missing.filter((name) => !clanHooks.has(name));
@@ -335,8 +360,8 @@ const checkPublishedClanPreToolUseScripts = async (registryRoot, clans) => {
   }
   if (problems.length) {
     throw new Error(
-      `Published clan PreToolUse scripts would be missing after this publish: ${problems.join('; ')}. ` +
-        "They are in neither agent-registry/global/hooks/ nor the clan's hooks/<clan>/ in GCS, " +
+      `Clan PreToolUse scripts would be missing after this publish: ${problems.join('; ')}. ` +
+        "They are in neither agent-registry/global/hooks/ nor the clan's own hooks, " +
         'and a PreToolUse hook whose script is missing blocks every matching tool call.',
     );
   }
@@ -471,6 +496,9 @@ export const syncClanSettings = async (registryRoot, changedPaths, dryRun, clan)
 
   const affected = (prefix) =>
     !changedPaths.length || changedPaths.some((p) => p.startsWith(`agent-registry/${prefix}`));
+  // The clan section below runs for this clan: with a local config/settings.yaml that changed,
+  // or as a global-only merge without one.
+  const clanSectionRuns = Boolean(clan) && (!hasClan || affected('config/'));
 
   // --- Global baseline (platform repo only) ---
   if (hasGlobal && affected('global/')) {
@@ -489,7 +517,20 @@ export const syncClanSettings = async (registryRoot, changedPaths, dryRun, clan)
       );
     }
     checkGlobalPreToolUseScripts(registryRoot, globalConfig);
-    const publishedClans = await fetchPublishedClans();
+    // The clan published later in this run is checked and rebuilt from its local settings.yaml
+    // and config/hooks/, which this run uploads, not from the copies already in GCS.
+    let localClan;
+    if (clanSectionRuns) {
+      let localConfig = {};
+      if (hasClan) {
+        localConfig = load(readFileSync(clanYamlPath, 'utf8'));
+        validateSettings('config/settings.yaml', localConfig, clanSchema);
+      }
+      localClan = { clanName: clan, clanConfig: localConfig, local: true };
+    }
+    const publishedClans = (await fetchPublishedClans()).map((c) =>
+      localClan && c.clanName === localClan.clanName ? localClan : c,
+    );
     await checkPublishedClanPreToolUseScripts(registryRoot, publishedClans);
 
     await syncFiles(path.join(registryRoot, 'global', 'hooks'), 'hooks', dryRun);

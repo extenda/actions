@@ -649,10 +649,14 @@ describe('syncClanSettings', () => {
       expect(calls).toContain('config/beta/settings.json');
     });
 
-    test('skips clan rebuild when GCS listing fails', async () => {
-      execGcloud.mockRejectedValue(new Error('permission denied'));
+    test('treats an empty config/ in GCS (first publish) as no clans to rebuild', async () => {
+      execGcloud.mockRejectedValue(
+        new Error('The following URLs matched no objects or files:\ngs://extenda-agent-artifacts/config/'),
+      );
       await syncClanSettings('/root/agent-registry', [], false, 'platform');
-      expect(core.warning).toHaveBeenCalledWith(expect.stringContaining('Could not list GCS clans'));
+      const calls = upload.mock.calls.map((c) => c[1]);
+      expect(calls).toContain('config/settings.json');
+      expect(calls).toContain('config/platform/settings.json');
     });
 
     test('deletes stale GCS hook when removed locally', async () => {
@@ -916,7 +920,7 @@ describe('syncClanSettings', () => {
         await expect(
           syncClanSettings('/root/agent-registry', [], false, ''),
         ).rejects.toThrow(
-          /Published clan PreToolUse scripts would be missing after this publish: alpha \(removed\.sh\)/,
+          /Clan PreToolUse scripts would be missing after this publish: alpha \(removed\.sh\)/,
         );
         expect(upload).not.toHaveBeenCalled();
         expect(execGcloud).not.toHaveBeenCalledWith(
@@ -936,6 +940,87 @@ describe('syncClanSettings', () => {
           'gcloud',
           true,
         );
+      });
+
+      const expectNothingChanged = () => {
+        expect(upload).not.toHaveBeenCalled();
+        expect(execGcloud).not.toHaveBeenCalledWith(
+          expect.arrayContaining(['rm']),
+          expect.anything(),
+          expect.anything(),
+        );
+      };
+
+      test('fails before syncing any hook when config/ cannot be listed', async () => {
+        execGcloud.mockImplementation((args) =>
+          args.join(' ') === 'storage ls gs://extenda-agent-artifacts/config/'
+            ? Promise.reject(new Error('permission denied'))
+            : Promise.resolve(''),
+        );
+        await expect(
+          syncClanSettings('/root/agent-registry', [], false, ''),
+        ).rejects.toThrow(/Could not list the published clans in GCS to check them: permission denied/);
+        expectNothingChanged();
+      });
+
+      test('fails before syncing any hook when a clan settings.yaml cannot be fetched', async () => {
+        gcs(['removed.sh']);
+        const listing = execGcloud.getMockImplementation();
+        execGcloud.mockImplementation((args) =>
+          args[1] === 'cp' && args[2].endsWith('/config/alpha/settings.yaml')
+            ? Promise.reject(new Error('503 Service Unavailable'))
+            : listing(args),
+        );
+        await expect(
+          syncClanSettings('/root/agent-registry', [], false, ''),
+        ).rejects.toThrow(/Could not fetch config\/alpha\/settings\.yaml from GCS to check the clan: 503/);
+        expectNothingChanged();
+      });
+
+      describe('the clan published in the same run', () => {
+        // The platform clan moves removed.sh from global/hooks/ to its own config/hooks/ in one
+        // commit: GCS still has its old settings.yaml and no hooks/platform/removed.sh.
+        beforeEach(() => {
+          readFileSync.mockImplementation((p) => {
+            if (p.includes('global/settings.yaml')) return GLOBAL_YAML;
+            return ALPHA_YAML; // the local config/settings.yaml and the published copy
+          });
+          execGcloud.mockImplementation((args) =>
+            Promise.resolve(
+              args.join(' ') === 'storage ls gs://extenda-agent-artifacts/config/'
+                ? 'gs://extenda-agent-artifacts/config/platform/\n'
+                : '',
+            ),
+          );
+        });
+
+        test('is checked against its local config/hooks/, so a hook can move there in one commit', async () => {
+          existsSync.mockImplementation(
+            (p) =>
+              p.endsWith('session-start.mjs') ||
+              p.includes('global/settings.yaml') ||
+              p.includes('config/settings.yaml') ||
+              p.endsWith('/global/hooks/tool-guardian.sh') ||
+              p.endsWith('/config/hooks/removed.sh'),
+          );
+          await syncClanSettings('/root/agent-registry', [], false, 'platform');
+          // GCS has no hooks/platform/removed.sh, so this passes only because of the local copy.
+          expect(upload.mock.calls.map((c) => c[1])).toContain('config/platform/settings.json');
+        });
+
+        test('fails when the script is in neither global/hooks/ nor its local config/hooks/', async () => {
+          existsSync.mockImplementation(
+            (p) =>
+              p.endsWith('session-start.mjs') ||
+              p.includes('global/settings.yaml') ||
+              p.includes('config/settings.yaml') ||
+              p.endsWith('/global/hooks/tool-guardian.sh'),
+          );
+          await expect(
+            syncClanSettings('/root/agent-registry', [], false, 'platform'),
+          ).rejects.toThrow(/would be missing after this publish: platform \(removed\.sh\)/);
+          expectNothingChanged();
+        });
       });
     });
   });
