@@ -873,6 +873,71 @@ describe('syncClanSettings', () => {
       await syncClanSettings('/root/agent-registry', [], false, 'platform');
       expect(upload.mock.calls.map((c) => c[1])).toContain('config/platform/settings.json');
     });
+
+    describe('global publish and the published clans', () => {
+      // A published clan whose PreToolUse entry uses removed.sh, which is no longer in global/hooks/.
+      const ALPHA_YAML = 'hooks:\n  PreToolUse:\n    - matcher: Bash\n      script: hooks/removed.sh\n';
+      const gcs = (alphaHooks) =>
+        execGcloud.mockImplementation((args) => {
+          const cmd = args.join(' ');
+          if (cmd === 'storage ls gs://extenda-agent-artifacts/config/') {
+            return Promise.resolve('gs://extenda-agent-artifacts/config/alpha/\n');
+          }
+          if (cmd === 'storage ls gs://extenda-agent-artifacts/hooks/alpha/') {
+            return Promise.resolve(
+              alphaHooks.map((n) => `gs://extenda-agent-artifacts/hooks/alpha/${n}\n`).join(''),
+            );
+          }
+          if (cmd === 'storage ls gs://extenda-agent-artifacts/hooks/') {
+            return Promise.resolve(
+              'gs://extenda-agent-artifacts/hooks/tool-guardian.sh\n' +
+                'gs://extenda-agent-artifacts/hooks/removed.sh\n',
+            );
+          }
+          return Promise.resolve('');
+        });
+
+      beforeEach(() => {
+        existsSync.mockImplementation(
+          (p) =>
+            p.endsWith('session-start.mjs') ||
+            p.includes('global/settings.yaml') ||
+            p.endsWith('/global/hooks/tool-guardian.sh'),
+        );
+        readFileSync.mockImplementation((p) => {
+          if (p.includes('global/settings.yaml')) return GLOBAL_YAML;
+          if (p.includes('clan-yaml-alpha')) return ALPHA_YAML;
+          return '';
+        });
+      });
+
+      test('fails before deleting hooks or rebuilding when a clan PreToolUse script would be gone', async () => {
+        gcs([]);
+        await expect(
+          syncClanSettings('/root/agent-registry', [], false, ''),
+        ).rejects.toThrow(
+          /Published clan PreToolUse scripts would be missing after this publish: alpha \(removed\.sh\)/,
+        );
+        expect(upload).not.toHaveBeenCalled();
+        expect(execGcloud).not.toHaveBeenCalledWith(
+          expect.arrayContaining(['rm']),
+          expect.anything(),
+          expect.anything(),
+        );
+      });
+
+      test('passes and rebuilds the clan when its script is in hooks/<clan>/ in GCS', async () => {
+        gcs(['removed.sh']);
+        await syncClanSettings('/root/agent-registry', [], false, '');
+        expect(upload.mock.calls.map((c) => c[1])).toContain('config/alpha/settings.json');
+        // The stale global hook is still deleted, which is safe because alpha has its own copy.
+        expect(execGcloud).toHaveBeenCalledWith(
+          ['storage', 'rm', 'gs://extenda-agent-artifacts/hooks/removed.sh'],
+          'gcloud',
+          true,
+        );
+      });
+    });
   });
 
   describe('no config/settings.yaml — global-only merge', () => {

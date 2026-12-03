@@ -103365,6 +103365,61 @@ var checkClanPreToolUseScripts = /* @__PURE__ */ __name(async (registryRoot, cla
     );
   }
 }, "checkClanPreToolUseScripts");
+var fetchPublishedClans = /* @__PURE__ */ __name(async () => {
+  let lsOutput;
+  try {
+    lsOutput = await execGcloud(["storage", "ls", `${GCS2}/config/`], "gcloud", true);
+  } catch (e) {
+    warning(`Could not list GCS clans for rebuild: ${e.message}`);
+    return [];
+  }
+  const clanNames = (lsOutput || "").split("\n").map((l3) => l3.trim()).filter((l3) => l3.endsWith("/") && l3.includes("\
+/config/")).map((l3) => l3.replace(/.*\/config\/([^/]+)\/$/, "$1")).filter(Boolean);
+  const clans = [];
+  for (const clanName of clanNames) {
+    const tmpYamlPath = import_node_path8.default.join((0, import_node_os6.tmpdir)(), `clan-yaml-${clanName}-${process.pid}`);
+    try {
+      await execGcloud(
+        ["storage", "cp", `${GCS2}/config/${clanName}/settings.yaml`, tmpYamlPath],
+        "gcloud",
+        true
+      );
+      clans.push({ clanName, clanConfig: load((0, import_node_fs9.readFileSync)(tmpYamlPath, "utf8")) });
+    } catch (e) {
+      warning(`Skipped rebuilding ${clanName}: ${e.message}`);
+    } finally {
+      try {
+        (0, import_node_fs9.unlinkSync)(tmpYamlPath);
+      } catch {
+      }
+    }
+  }
+  return clans;
+}, "fetchPublishedClans");
+var checkPublishedClanPreToolUseScripts = /* @__PURE__ */ __name(async (registryRoot, clans) => {
+  const globalDir = import_node_path8.default.join(registryRoot, "global", "hooks");
+  const problems = [];
+  for (const { clanName, clanConfig } of clans) {
+    let missing = missingPreToolUseScripts(clanConfig, (name) => (0, import_node_fs9.existsSync)(import_node_path8.default.
+    join(globalDir, name)));
+    if (!missing.length) continue;
+    let clanHooks;
+    try {
+      clanHooks = new Set(await listGcsFiles(`hooks/${clanName}`));
+    } catch {
+      clanHooks = /* @__PURE__ */ new Set();
+    }
+    missing = missing.filter((name) => !clanHooks.has(name));
+    if (missing.length) problems.push(`${clanName} (${missing.join(", ")})`);
+  }
+  if (problems.length) {
+    throw new Error(
+      `Published clan PreToolUse scripts would be missing after this publish: ${problems.join("; ")}. They are in neithe\
+r agent-registry/global/hooks/ nor the clan's hooks/<clan>/ in GCS, and a PreToolUse hook whose script is missing blocks\
+ every matching tool call.`
+    );
+  }
+}, "checkPublishedClanPreToolUseScripts");
 var syncFiles = /* @__PURE__ */ __name(async (localDir, gcsPrefix, dryRun) => {
   const localFiles = (0, import_node_fs9.existsSync)(localDir) ? import_fast_glob3.default.sync("**/*", { cwd: localDir,
   onlyFiles: true }) : [];
@@ -103483,6 +103538,8 @@ agent-registry/${prefix2}`)), "affected");
       );
     }
     checkGlobalPreToolUseScripts(registryRoot, globalConfig);
+    const publishedClans = await fetchPublishedClans();
+    await checkPublishedClanPreToolUseScripts(registryRoot, publishedClans);
     await syncFiles(import_node_path8.default.join(registryRoot, "global", "hooks"), "hooks", dryRun);
     await syncFiles(import_node_path8.default.join(registryRoot, "global", "commands"), "commands", dryRun);
     const rulesPath = import_node_path8.default.join(registryRoot, "global", "CLAUDE.md");
@@ -103513,47 +103570,23 @@ agent-registry/${prefix2}`)), "affected");
         (0, import_node_fs9.unlinkSync)(tmpPath);
       }
     }
-    try {
-      const lsOutput = await execGcloud(
-        ["storage", "ls", `${GCS2}/config/`],
-        "gcloud",
-        true
-      );
-      const clanNames = (lsOutput || "").split("\n").map((l3) => l3.trim()).filter((l3) => l3.endsWith("/") && l3.includes(
-      "/config/")).map((l3) => l3.replace(/.*\/config\/([^/]+)\/$/, "$1")).filter(Boolean);
-      for (const clanName2 of clanNames) {
-        const tmpYamlPath = import_node_path8.default.join((0, import_node_os6.tmpdir)(), `clan-yaml-${clanName2}-${process.
-        pid}`);
-        try {
-          await execGcloud(
-            ["storage", "cp", `${GCS2}/config/${clanName2}/settings.yaml`, tmpYamlPath],
-            "gcloud",
-            true
-          );
-          const clanConfig2 = load((0, import_node_fs9.readFileSync)(tmpYamlPath, "utf8"));
-          const merged2 = buildSettingsJson(globalConfig, clanConfig2, clanName2);
-          if (dryRun) {
-            info(`[dry-run] Would rebuild config/${clanName2}/settings.json`);
-          } else {
-            const tmpJsonPath = writeTempFile(JSON.stringify(merged2, null, 2), `settings-${clanName2}.json`);
-            try {
-              await upload(tmpJsonPath, `config/${clanName2}/settings.json`);
-              info(`Rebuilt: gs://${GCS_BUCKET2}/config/${clanName2}/settings.json`);
-            } finally {
-              (0, import_node_fs9.unlinkSync)(tmpJsonPath);
-            }
-          }
-        } catch (e) {
-          warning(`Skipped rebuilding ${clanName2}: ${e.message}`);
-        } finally {
+    for (const { clanName: clanName2, clanConfig: clanConfig2 } of publishedClans) {
+      try {
+        const merged2 = buildSettingsJson(globalConfig, clanConfig2, clanName2);
+        if (dryRun) {
+          info(`[dry-run] Would rebuild config/${clanName2}/settings.json`);
+        } else {
+          const tmpJsonPath = writeTempFile(JSON.stringify(merged2, null, 2), `settings-${clanName2}.json`);
           try {
-            (0, import_node_fs9.unlinkSync)(tmpYamlPath);
-          } catch {
+            await upload(tmpJsonPath, `config/${clanName2}/settings.json`);
+            info(`Rebuilt: gs://${GCS_BUCKET2}/config/${clanName2}/settings.json`);
+          } finally {
+            (0, import_node_fs9.unlinkSync)(tmpJsonPath);
           }
         }
+      } catch (e) {
+        warning(`Skipped rebuilding ${clanName2}: ${e.message}`);
       }
-    } catch (e) {
-      warning(`Could not list GCS clans for rebuild: ${e.message}`);
     }
     endGroup();
   }

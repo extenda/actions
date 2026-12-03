@@ -278,6 +278,70 @@ const checkClanPreToolUseScripts = async (registryRoot, clanConfig, hasGlobal) =
   }
 };
 
+// The clans that pushed config/<clan>/settings.yaml, with their parsed settings. A clan whose
+// settings.yaml cannot be fetched is skipped with a warning; a failed listing (no clan yet) returns [].
+const fetchPublishedClans = async () => {
+  let lsOutput;
+  try {
+    lsOutput = await execGcloud(['storage', 'ls', `${GCS}/config/`], 'gcloud', true);
+  } catch (e) {
+    core.warning(`Could not list GCS clans for rebuild: ${e.message}`);
+    return [];
+  }
+  const clanNames = (lsOutput || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.endsWith('/') && l.includes('/config/'))
+    .map((l) => l.replace(/.*\/config\/([^/]+)\/$/, '$1'))
+    .filter(Boolean);
+
+  const clans = [];
+  for (const clanName of clanNames) {
+    const tmpYamlPath = path.join(tmpdir(), `clan-yaml-${clanName}-${process.pid}`);
+    try {
+      await execGcloud(
+        ['storage', 'cp', `${GCS}/config/${clanName}/settings.yaml`, tmpYamlPath],
+        'gcloud',
+        true,
+      );
+      clans.push({ clanName, clanConfig: load(readFileSync(tmpYamlPath, 'utf8')) });
+    } catch (e) {
+      core.warning(`Skipped rebuilding ${clanName}: ${e.message}`);
+    } finally {
+      try { unlinkSync(tmpYamlPath); } catch { /* ignore */ }
+    }
+  }
+  return clans;
+};
+
+// A global publish deletes every published global hook that is no longer in global/hooks/ and
+// rebuilds every clan's settings.json. Fails when a published clan's PreToolUse script is in
+// neither global/hooks/ nor that clan's hooks/<clan>/ in GCS, so no clan gets a blocking hook
+// whose script is gone.
+const checkPublishedClanPreToolUseScripts = async (registryRoot, clans) => {
+  const globalDir = path.join(registryRoot, 'global', 'hooks');
+  const problems = [];
+  for (const { clanName, clanConfig } of clans) {
+    let missing = missingPreToolUseScripts(clanConfig, (name) => existsSync(path.join(globalDir, name)));
+    if (!missing.length) continue;
+    let clanHooks;
+    try {
+      clanHooks = new Set(await listGcsFiles(`hooks/${clanName}`));
+    } catch {
+      clanHooks = new Set();
+    }
+    missing = missing.filter((name) => !clanHooks.has(name));
+    if (missing.length) problems.push(`${clanName} (${missing.join(', ')})`);
+  }
+  if (problems.length) {
+    throw new Error(
+      `Published clan PreToolUse scripts would be missing after this publish: ${problems.join('; ')}. ` +
+        "They are in neither agent-registry/global/hooks/ nor the clan's hooks/<clan>/ in GCS, " +
+        'and a PreToolUse hook whose script is missing blocks every matching tool call.',
+    );
+  }
+};
+
 const syncFiles = async (localDir, gcsPrefix, dryRun) => {
   const localFiles = existsSync(localDir)
     ? fg.sync('**/*', { cwd: localDir, onlyFiles: true })
@@ -425,6 +489,8 @@ export const syncClanSettings = async (registryRoot, changedPaths, dryRun, clan)
       );
     }
     checkGlobalPreToolUseScripts(registryRoot, globalConfig);
+    const publishedClans = await fetchPublishedClans();
+    await checkPublishedClanPreToolUseScripts(registryRoot, publishedClans);
 
     await syncFiles(path.join(registryRoot, 'global', 'hooks'), 'hooks', dryRun);
     await syncFiles(path.join(registryRoot, 'global', 'commands'), 'commands', dryRun);
@@ -464,48 +530,23 @@ export const syncClanSettings = async (registryRoot, changedPaths, dryRun, clan)
     }
 
     // Rebuild settings.json for all clans that have already pushed config/<clan>/settings.yaml
-    try {
-      const lsOutput = await execGcloud(
-        ['storage', 'ls', `${GCS}/config/`],
-        'gcloud',
-        true,
-      );
-      const clanNames = (lsOutput || '')
-        .split('\n')
-        .map((l) => l.trim())
-        .filter((l) => l.endsWith('/') && l.includes('/config/'))
-        .map((l) => l.replace(/.*\/config\/([^/]+)\/$/, '$1'))
-        .filter(Boolean);
-
-      for (const clanName of clanNames) {
-        const tmpYamlPath = path.join(tmpdir(), `clan-yaml-${clanName}-${process.pid}`);
-        try {
-          await execGcloud(
-            ['storage', 'cp', `${GCS}/config/${clanName}/settings.yaml`, tmpYamlPath],
-            'gcloud',
-            true,
-          );
-          const clanConfig = load(readFileSync(tmpYamlPath, 'utf8'));
-          const merged = buildSettingsJson(globalConfig, clanConfig, clanName);
-          if (dryRun) {
-            core.info(`[dry-run] Would rebuild config/${clanName}/settings.json`);
-          } else {
-            const tmpJsonPath = writeTempFile(JSON.stringify(merged, null, 2), `settings-${clanName}.json`);
-            try {
-              await upload(tmpJsonPath, `config/${clanName}/settings.json`);
-              core.info(`Rebuilt: gs://${GCS_BUCKET}/config/${clanName}/settings.json`);
-            } finally {
-              unlinkSync(tmpJsonPath);
-            }
+    for (const { clanName, clanConfig } of publishedClans) {
+      try {
+        const merged = buildSettingsJson(globalConfig, clanConfig, clanName);
+        if (dryRun) {
+          core.info(`[dry-run] Would rebuild config/${clanName}/settings.json`);
+        } else {
+          const tmpJsonPath = writeTempFile(JSON.stringify(merged, null, 2), `settings-${clanName}.json`);
+          try {
+            await upload(tmpJsonPath, `config/${clanName}/settings.json`);
+            core.info(`Rebuilt: gs://${GCS_BUCKET}/config/${clanName}/settings.json`);
+          } finally {
+            unlinkSync(tmpJsonPath);
           }
-        } catch (e) {
-          core.warning(`Skipped rebuilding ${clanName}: ${e.message}`);
-        } finally {
-          try { unlinkSync(tmpYamlPath); } catch { /* ignore */ }
         }
+      } catch (e) {
+        core.warning(`Skipped rebuilding ${clanName}: ${e.message}`);
       }
-    } catch (e) {
-      core.warning(`Could not list GCS clans for rebuild: ${e.message}`);
     }
 
     core.endGroup();
