@@ -112724,6 +112724,18 @@ var publishPolicies = /* @__PURE__ */ __name(async (serviceName, env2, version3,
 }, "publishPolicies");
 var publish_policies_default = publishPolicies;
 
+// cloud-deploy/src/utils/canary-config.js
+var DEFAULT_CANARY_STEPS = [10, 25, 50, 75];
+var getCanaryConfig = /* @__PURE__ */ __name((canary) => {
+  const isObject3 = typeof canary === "object" && canary !== null;
+  const enabled2 = canary === true || isObject3 && canary.enabled !== false;
+  const configuredSteps = enabled2 && isObject3 && canary.steps ? canary.steps : void 0;
+  const baseSteps = configuredSteps || DEFAULT_CANARY_STEPS;
+  const steps = baseSteps[baseSteps.length - 1] === 100 ? baseSteps : [...baseSteps, 100];
+  const slackChannel = enabled2 && isObject3 ? canary["slack-channel"] : void 0;
+  return { enabled: enabled2, steps, configuredSteps, slackChannel };
+}, "getCanaryConfig");
+
 // cloud-deploy/src/utils/canary-revisions.js
 var TRAFFIC_TIMEOUT_MILLIS = 5 * 60 * 1e3;
 var RETIRE_TIMEOUT_MILLIS = 3 * 60 * 1e3;
@@ -114294,13 +114306,13 @@ var action5 = /* @__PURE__ */ __name(async () => {
     "serve-traffic": serveTrafficFlag = true,
     canary: trafficCanary = null
   } = traffic;
-  const DEFAULT_CANARY_STEPS = [10, 25, 50, 75];
-  const isNewCanary = trafficCanary === true || typeof trafficCanary === "object" && trafficCanary !== null && trafficCanary.
-  enabled !== false;
-  const configuredSteps = isNewCanary && typeof trafficCanary === "object" && trafficCanary.steps ? trafficCanary.steps :
-  DEFAULT_CANARY_STEPS;
-  const canarySteps = configuredSteps[configuredSteps.length - 1] === 100 ? configuredSteps : [...configuredSteps, 100];
-  if (isNewCanary && typeof trafficCanary === "object" && trafficCanary.steps) {
+  const {
+    enabled: isNewCanary,
+    steps: canarySteps,
+    configuredSteps,
+    slackChannel: canarySlackChannel
+  } = getCanaryConfig(trafficCanary);
+  if (configuredSteps) {
     for (let i = 1; i < configuredSteps.length; i++) {
       if (configuredSteps[i] - configuredSteps[i - 1] < 5) {
         throw new Error(
@@ -114309,7 +114321,6 @@ var action5 = /* @__PURE__ */ __name(async () => {
       }
     }
   }
-  const canarySlackChannel = isNewCanary && typeof trafficCanary === "object" ? trafficCanary["slack-channel"] : void 0;
   const serveTraffic = isNewCanary ? false : serveTrafficFlag;
   if (!cloudrun && consumers) {
     throw new Error("Consumers security configuration is only for cloud-run");

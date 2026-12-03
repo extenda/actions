@@ -9,6 +9,7 @@ import deploy from './manifests/deploy.js';
 import getImageWithSha256 from './manifests/image-sha256.js';
 import { securityVersion } from './manifests/security-sidecar.js';
 import publishPolicies from './policies/publish-policies.js';
+import { getCanaryConfig } from './utils/canary-config.js';
 import {
   getNewRevision,
   getOtherActiveRevisions,
@@ -120,22 +121,14 @@ const action = async () => {
     canary: trafficCanary = null,
   } = traffic;
 
-  const DEFAULT_CANARY_STEPS = [10, 25, 50, 75];
-  const isNewCanary =
-    trafficCanary === true ||
-    (typeof trafficCanary === 'object' &&
-      trafficCanary !== null &&
-      trafficCanary.enabled !== false);
-  const configuredSteps =
-    isNewCanary && typeof trafficCanary === 'object' && trafficCanary.steps
-      ? trafficCanary.steps
-      : DEFAULT_CANARY_STEPS;
-  const canarySteps =
-    configuredSteps[configuredSteps.length - 1] === 100
-      ? configuredSteps
-      : [...configuredSteps, 100];
+  const {
+    enabled: isNewCanary,
+    steps: canarySteps,
+    configuredSteps,
+    slackChannel: canarySlackChannel,
+  } = getCanaryConfig(trafficCanary);
 
-  if (isNewCanary && typeof trafficCanary === 'object' && trafficCanary.steps) {
+  if (configuredSteps) {
     for (let i = 1; i < configuredSteps.length; i++) {
       if (configuredSteps[i] - configuredSteps[i - 1] < 5) {
         throw new Error(
@@ -144,10 +137,6 @@ const action = async () => {
       }
     }
   }
-  const canarySlackChannel =
-    isNewCanary && typeof trafficCanary === 'object'
-      ? trafficCanary['slack-channel']
-      : undefined;
   const serveTraffic = isNewCanary ? false : serveTrafficFlag;
 
   if (!cloudrun && consumers) {
