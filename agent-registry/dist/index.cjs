@@ -103205,17 +103205,33 @@ var shellQuote = /* @__PURE__ */ __name((arg) => {
 var argString = /* @__PURE__ */ __name((entry) => (entry.args ?? []).map(shellQuote).map((a) => ` ${a}`).join(""), "argS\
 tring");
 var interpreter = /* @__PURE__ */ __name((script) => script.endsWith(".mjs") ? "node" : "bash", "interpreter");
-var gcpHook = /* @__PURE__ */ __name((entry) => {
+var FAIL_CLOSED_EVENTS = /* @__PURE__ */ new Set(["PreToolUse"]);
+var hookCommand = /* @__PURE__ */ __name((entry, event) => {
   const name = filename(entry.script);
   const script = `"${CD}/.claude/hooks/${name}"`;
-  return `[ -f ${script} ] || exit 0; ${interpreter(name)} ${script}${argString(entry)}`;
-}, "gcpHook");
+  const run2 = interpreter(name);
+  const call = `${run2} ${script}${argString(entry)}`;
+  if (!FAIL_CLOSED_EVENTS.has(event)) {
+    return `[ -f ${script} ] || exit 0; ${call}`;
+  }
+  const block = /* @__PURE__ */ __name((message) => `{ echo '${message}' >&2; exit 2; }`, "block");
+  const missing = block(
+    `agent-guard: .claude/hooks/${name} is missing, so this tool call is blocked. Start a new session so the SessionStar\
+t sync installs the hooks (needs gcloud auth login and node).`
+  );
+  const noNode = block(
+    "agent-guard: node is not installed, so this tool call is blocked. Install Node.js, then start a new session."
+  );
+  const nodeCheck = run2 === "node" ? `command -v node >/dev/null 2>&1 || ${noNode}; ` : "";
+  return `[ -f ${script} ] || ${missing}; ${nodeCheck}${call}`;
+}, "hookCommand");
 var hookCmd = /* @__PURE__ */ __name((command, timeout) => ({
   type: "command",
   command,
   ...timeout ? { timeout } : {}
 }), "hookCmd");
-var hookEntryCmd = /* @__PURE__ */ __name((entry) => hookCmd(gcpHook(entry), entry.timeout), "hookEntryCmd");
+var hookEntryCmd = /* @__PURE__ */ __name((entry, event) => hookCmd(hookCommand(entry, event), entry.timeout), "hookEntr\
+yCmd");
 var SETUP_TIMEOUT_ALLOWANCE = 60;
 var sessionStartScripts = /* @__PURE__ */ __name((baseline, clanConfig, clanName) => {
   const global2 = baseline?.hooks?.SessionStart ?? [];
@@ -103268,21 +103284,21 @@ var buildSettingsJson = /* @__PURE__ */ __name((baseline, clanConfig, clanName) 
   const preToolUse = [
     ...(baseline?.hooks?.PreToolUse ?? []).map((e) => ({
       matcher: e.matcher,
-      hooks: [hookEntryCmd(e)]
+      hooks: [hookEntryCmd(e, "PreToolUse")]
     })),
     ...(clanConfig?.hooks?.PreToolUse ?? []).map((e) => ({
       matcher: e.matcher,
-      hooks: [hookEntryCmd(e)]
+      hooks: [hookEntryCmd(e, "PreToolUse")]
     }))
   ];
   const postToolUse = [
     ...baseline?.hooks?.PostToolUse ?? [],
     ...clanConfig?.hooks?.PostToolUse ?? []
-  ].map((e) => ({ matcher: e.matcher, hooks: [hookEntryCmd(e)] }));
+  ].map((e) => ({ matcher: e.matcher, hooks: [hookEntryCmd(e, "PostToolUse")] }));
   const stop = [
     ...baseline?.hooks?.Stop ?? [],
     ...clanConfig?.hooks?.Stop ?? []
-  ].map((e) => ({ hooks: [hookEntryCmd(e)] }));
+  ].map((e) => ({ hooks: [hookEntryCmd(e, "Stop")] }));
   return {
     ...baseline?.agent ? { agent: baseline.agent } : {},
     permissions: { allow: allPerms },

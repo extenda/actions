@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 vi.mock('@actions/core');
@@ -189,14 +191,41 @@ describe('buildSettingsJson', () => {
     expect(cmds.every((c) => !c.includes('review-pr.md'))).toBe(true);
   });
 
-  test('PreToolUse hooks use [ -f ] and bash, and the guard pattern that propagates the exit code', () => {
+  const missingMessage = (name) =>
+    `agent-guard: .claude/hooks/${name} is missing, so this tool call is blocked.` +
+    ' Start a new session so the SessionStart sync installs the hooks (needs gcloud auth login and node).';
+  const noNodeMessage =
+    'agent-guard: node is not installed, so this tool call is blocked. Install Node.js, then start a new session.';
+
+  test('PreToolUse hooks use [ -f ] and bash, block when the script is missing, and propagate the exit code', () => {
     const result = buildSettingsJson(baseline, {}, 'retail');
     const command = result.hooks.PreToolUse[0].hooks[0].command;
     expect(command).toBe(
-      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.sh" ] || exit 0;' +
+      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.sh" ] ||' +
+        ` { echo '${missingMessage('tool-guardian.sh')}' >&2; exit 2; };` +
         ' bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.sh"',
     );
-    expect(command).not.toMatch(/\|\| exit 0$/);
+    expect(command).not.toContain('exit 0');
+    expect(command).not.toContain('command -v node');
+  });
+
+  // Runs a generated command in bash with a project dir that has no .claude/hooks/.
+  const runWithoutHooks = (command) =>
+    spawnSync('bash', ['-c', command], {
+      env: {
+        ...process.env,
+        CLAUDE_PROJECT_DIR: '/nonexistent-agent-registry-test',
+      },
+      encoding: 'utf8',
+    });
+
+  test('a PreToolUse hook whose script is missing exits 2 with the message on stderr', () => {
+    const command = buildSettingsJson(baseline, {}, 'retail').hooks.PreToolUse[1]
+      .hooks[0].command;
+    const { status, stderr, stdout } = runWithoutHooks(command);
+    expect(status).toBe(2);
+    expect(stderr.trim()).toBe(missingMessage('secret-scanner.sh'));
+    expect(stdout).toBe('');
   });
 
   test('.mjs hooks are started with node, with the same guard and args', () => {
@@ -209,7 +238,9 @@ describe('buildSettingsJson', () => {
     };
     const result = buildSettingsJson(nodeBaseline, {}, 'retail');
     expect(result.hooks.PreToolUse[0].hooks[0].command).toBe(
-      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.mjs" ] || exit 0;' +
+      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.mjs" ] ||' +
+        ` { echo '${missingMessage('tool-guardian.mjs')}' >&2; exit 2; };` +
+        ` command -v node >/dev/null 2>&1 || { echo '${noNodeMessage}' >&2; exit 2; };` +
         ' node "${CLAUDE_PROJECT_DIR}/.claude/hooks/tool-guardian.mjs" --strict',
     );
     expect(sessionCommands(result).join('\n')).toContain('--run warm-up.mjs');
@@ -253,6 +284,23 @@ describe('buildSettingsJson', () => {
       ]);
     });
 
+    test('a Stop hook whose script is missing fails open with exit 0', () => {
+      const command = buildSettingsJson(withStop, {}, 'retail').hooks.Stop[0]
+        .hooks[0].command;
+      expect(command).not.toContain('exit 2');
+      const { status, stderr } = runWithoutHooks(command);
+      expect(status).toBe(0);
+      expect(stderr).toBe('');
+    });
+
+    test('the SessionStart hook never blocks', () => {
+      const commands = sessionCommands(
+        buildSettingsJson(withStop, {}, 'retail'),
+      ).join('\n');
+      expect(commands).not.toContain('exit 2');
+      expect(commands).not.toContain('agent-guard');
+    });
+
     test('accepts a compound matcher for PreToolUse', () => {
       const result = buildSettingsJson(withStop, {}, 'retail');
       expect(result.hooks.PreToolUse[0].matcher).toBe('Write|Edit|MultiEdit|NotebookEdit|Bash');
@@ -294,6 +342,20 @@ describe('buildSettingsJson', () => {
     expect(result.hooks.PostToolUse[0].matcher).toBe('Write|Edit');
     expect(result.hooks.PostToolUse[0].hooks[0].command).toContain('check.sh');
     expect(result.hooks.PostToolUse[0].hooks[0].command).toContain('--fast');
+  });
+
+  test('PostToolUse hooks fail open when the script is missing', () => {
+    const clan = {
+      hooks: {
+        PostToolUse: [{ matcher: 'Write|Edit', script: 'hooks/check.mjs' }],
+      },
+    };
+    const command = buildSettingsJson(baseline, clan, 'retail').hooks
+      .PostToolUse[0].hooks[0].command;
+    expect(command).toBe(
+      '[ -f "${CLAUDE_PROJECT_DIR}/.claude/hooks/check.mjs" ] || exit 0;' +
+        ' node "${CLAUDE_PROJECT_DIR}/.claude/hooks/check.mjs"',
+    );
   });
 
   test('omits PostToolUse when none is configured', () => {

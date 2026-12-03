@@ -56,17 +56,41 @@ const argString = (entry) => (entry.args ?? []).map(shellQuote).map((a) => ` ${a
 // bash for everything else. Node is a prerequisite of the orchestrator install.
 const interpreter = (script) => (script.endsWith('.mjs') ? 'node' : 'bash');
 
-// Runs the hook script through its interpreter if it exists. The script is the
-// last command so its exit code propagates; exit 2 blocks the tool call. A
-// missing script is a no-op.
+// Events whose hook guards a tool call before it runs. When the hook cannot run
+// there (script not downloaded yet, or node not installed), the command blocks
+// the tool call with exit 2 and a stderr message instead of allowing it.
+const FAIL_CLOSED_EVENTS = new Set(['PreToolUse']);
+
+// Builds the command for a hook script in the given event. The script is the
+// last command so its exit code propagates; exit 2 blocks the tool call or stop.
+//
+// PreToolUse fails closed: a missing script, or node missing for a .mjs script,
+// exits 2 with a stderr message, so a guard that never ran does not allow the
+// call. Every other event fails open (a missing script is a no-op), so a
+// missing file never blocks a stop or a turn.
 //
 // The script is started with `bash` or `node` and tested with `-f`, never
 // `-x`: the executable bit is not reliable (it is lost on every download, and
 // Windows has none), and hook commands run in Git Bash there too.
-const gcpHook = (entry) => {
+const hookCommand = (entry, event) => {
   const name = filename(entry.script);
   const script = `"${CD}/.claude/hooks/${name}"`;
-  return `[ -f ${script} ] || exit 0; ${interpreter(name)} ${script}${argString(entry)}`;
+  const run = interpreter(name);
+  const call = `${run} ${script}${argString(entry)}`;
+  if (!FAIL_CLOSED_EVENTS.has(event)) {
+    return `[ -f ${script} ] || exit 0; ${call}`;
+  }
+  const block = (message) => `{ echo '${message}' >&2; exit 2; }`;
+  const missing = block(
+    `agent-guard: .claude/hooks/${name} is missing, so this tool call is blocked. ` +
+      'Start a new session so the SessionStart sync installs the hooks (needs gcloud auth login and node).',
+  );
+  const noNode = block(
+    'agent-guard: node is not installed, so this tool call is blocked. ' +
+      'Install Node.js, then start a new session.',
+  );
+  const nodeCheck = run === 'node' ? `command -v node >/dev/null 2>&1 || ${noNode}; ` : '';
+  return `[ -f ${script} ] || ${missing}; ${nodeCheck}${call}`;
 };
 
 const hookCmd = (command, timeout) => ({
@@ -75,7 +99,7 @@ const hookCmd = (command, timeout) => ({
   ...(timeout ? { timeout } : {}),
 });
 
-const hookEntryCmd = (entry) => hookCmd(gcpHook(entry), entry.timeout);
+const hookEntryCmd = (entry, event) => hookCmd(hookCommand(entry, event), entry.timeout);
 
 // The bootstrap hook's timeout is the SUM of the SessionStart scripts' own
 // timeouts plus an allowance for its download, validation and install.
@@ -150,23 +174,23 @@ export const buildSettingsJson = (baseline, clanConfig, clanName) => {
   const preToolUse = [
     ...(baseline?.hooks?.PreToolUse ?? []).map((e) => ({
       matcher: e.matcher,
-      hooks: [hookEntryCmd(e)],
+      hooks: [hookEntryCmd(e, 'PreToolUse')],
     })),
     ...(clanConfig?.hooks?.PreToolUse ?? []).map((e) => ({
       matcher: e.matcher,
-      hooks: [hookEntryCmd(e)],
+      hooks: [hookEntryCmd(e, 'PreToolUse')],
     })),
   ];
 
   const postToolUse = [
     ...(baseline?.hooks?.PostToolUse ?? []),
     ...(clanConfig?.hooks?.PostToolUse ?? []),
-  ].map((e) => ({ matcher: e.matcher, hooks: [hookEntryCmd(e)] }));
+  ].map((e) => ({ matcher: e.matcher, hooks: [hookEntryCmd(e, 'PostToolUse')] }));
 
   const stop = [
     ...(baseline?.hooks?.Stop ?? []),
     ...(clanConfig?.hooks?.Stop ?? []),
-  ].map((e) => ({ hooks: [hookEntryCmd(e)] }));
+  ].map((e) => ({ hooks: [hookEntryCmd(e, 'Stop')] }));
 
   return {
     ...(baseline?.agent ? { agent: baseline.agent } : {}),
