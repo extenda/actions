@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pins OpenSpec and its transitive dependencies for the openspec-guard workflow. Install with npm ci.",
   "dependencies": {
-    "@fission-ai/openspec": "2.0.0"
+    "@fission-ai/openspec": "2.3.0"
   }
 }
