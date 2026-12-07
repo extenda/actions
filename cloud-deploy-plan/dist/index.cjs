@@ -108372,6 +108372,7 @@ var paths = /* @__PURE__ */ __name((paths2) => {
   }
   return [];
 }, "paths");
+var OPERATIONS_HUB = "https://operations.retailsvc.com/ui/platform/service-manager";
 var createComment = /* @__PURE__ */ __name((filename, deployInfo) => {
   const comment = [...appendJson(filename, deployInfo)];
   const serviceName = `\`${deployInfo.serviceName}\``;
@@ -108411,7 +108412,22 @@ var createComment = /* @__PURE__ */ __name((filename, deployInfo) => {
     );
   }
   comment.push("");
-  if (deployInfo.serveTraffic) {
+  if (deployInfo.canary?.enabled) {
+    const { steps = [], slackChannel } = deployInfo.canary;
+    comment.push("> [!NOTE]");
+    comment.push(
+      `> Automatic canary is used for the new deployment. Traffic starts at 0% and is rolled out in steps: ${steps.map((s) => `${s}\
+%`).join(" \u2192 ")}. Follow the rollout in the [Operations Hub](${OPERATIONS_HUB}).`
+    );
+    if (slackChannel) {
+      comment.push(
+        `> Notifications are sent to Slack channel \`${slackChannel}\`.`
+      );
+    }
+    comment.push(
+      "> The first deploy of a service skips canary and serves 100% traffic immediately."
+    );
+  } else if (deployInfo.serveTraffic) {
     comment.push("> [!CAUTION]");
     comment.push("> Traffic will be served immediately to a new deployment.");
   } else {
@@ -108464,6 +108480,18 @@ var getImageTag = /* @__PURE__ */ __name(({ "preview-tag": previewTag = null } =
   STABLE_VERSION
 ), "getImageTag");
 var securityVersion = getImageTag;
+
+// cloud-deploy/src/utils/canary-config.js
+var DEFAULT_CANARY_STEPS = [10, 25, 50, 75];
+var getCanaryConfig = /* @__PURE__ */ __name((canary) => {
+  const isObject3 = typeof canary === "object" && canary !== null;
+  const enabled2 = canary === true || isObject3 && canary.enabled !== false;
+  const configuredSteps = enabled2 && isObject3 && canary.steps ? canary.steps : void 0;
+  const baseSteps = configuredSteps || DEFAULT_CANARY_STEPS;
+  const steps = baseSteps[baseSteps.length - 1] === 100 ? baseSteps : [...baseSteps, 100];
+  const slackChannel = enabled2 && isObject3 ? canary["slack-channel"] : void 0;
+  return { enabled: enabled2, steps, configuredSteps, slackChannel };
+}, "getCanaryConfig");
 
 // cloud-deploy-plan/src/deploy-info.js
 var readProperty = /* @__PURE__ */ __name((object, propertyName, defaultValue) => {
@@ -108537,14 +108565,15 @@ ${JSON.stringify(data, null, 2)}`);
     const data2 = response.data;
     info(`Deploy info returned:
 ${JSON.stringify(data2, null, 2)}`);
-    const {
-      "cloud-run": {
-        traffic: { "serve-traffic": serveTraffic = true } = {}
-      } = {}
-    } = service;
+    const { "cloud-run": cloudRun } = service;
+    const { traffic: { "serve-traffic": serveTraffic = true } = {} } = cloudRun || {};
+    const { enabled: enabled2, steps, slackChannel } = getCanaryConfig(
+      cloudRun?.traffic?.canary
+    );
     return {
       ...data2,
-      serveTraffic
+      serveTraffic: enabled2 ? false : serveTraffic,
+      canary: { enabled: enabled2, steps, slackChannel }
     };
   }).catch((err) => {
     error(`${err.message}:
