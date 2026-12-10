@@ -18,6 +18,7 @@ import {
   refreshCanaryStatus,
   registerAutomaticCanary,
   sendDeployInfo,
+  sendDeployRequest,
   sendScaleSetup,
 } from '../src/utils/send-request.js';
 import loadServiceDefinition from '../src/utils/service-definition.js';
@@ -127,6 +128,9 @@ describe('Action', () => {
       'internal-key',
       'clan-service-account',
       true,
+    );
+    expect(sendDeployRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ image: 'gcr.io/project/image@sha256:1' }),
     );
   });
   test('It can fail the action', async () => {

@@ -114492,6 +114492,7 @@ var action5 = /* @__PURE__ */ __name(async () => {
     const deployData = {
       serviceName,
       projectID,
+      image,
       platform: platformGKE ? "kubernetes" : "cloud-run",
       type,
       protocol,
