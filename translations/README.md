@@ -23,7 +23,12 @@ See [action.yml](action.yml)
 | `service-account-key` | Yes      |                 | Service account key or WIF configuration used to authenticate against TRS. |
 | `module-id`           | Yes      |                 | The module ID to publish translations for.                                 |
 | `path`                | No       | `translations/` | Directory containing the `en-US.json` translation file.                    |
+| `hidden`              | No       | `false`         | If `true`, hide the module from the Translation Service module list.       |
 | `dry-run`             | No       | `false`         | If `true`, report whether a real run would publish or skip, without a PUT. |
+
+Every publish sets the module's visibility from `hidden`, so leaving the input
+out makes the module visible. A run whose entries are unchanged still publishes
+when the module's current visibility differs from `hidden`.
 
 When authenticating with workload identity federation, the calling workflow
 must grant:
