@@ -296,6 +296,7 @@ const action = async () => {
           githubRepository,
           githubSHA,
           slackChannel,
+          image,
         ),
       );
 
@@ -341,7 +342,6 @@ const action = async () => {
     const deployData = {
       serviceName,
       projectID,
-      image,
       platform: platformGKE ? 'kubernetes' : 'cloud-run',
       type,
       protocol,

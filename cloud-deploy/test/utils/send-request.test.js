@@ -30,6 +30,7 @@ const version = 'v1.1.1';
 const githubrepository = 'repository';
 const githubsha = 'githubsha';
 const slackchannel = 'slackchannel';
+const image = 'eu.gcr.io/extenda/service@sha256:1';
 
 const serviceDef = {
   kubernetes: {
@@ -153,6 +154,7 @@ describe('Send request to platform api', () => {
       githubrepository,
       githubsha,
       slackchannel,
+      image,
     );
     expect(axios.post).toHaveBeenCalledWith(
       '/deployinfo/add',
@@ -164,6 +166,7 @@ describe('Send request to platform api', () => {
         githubrepository,
         githubsha,
         slackchannel,
+        image,
       },
       {
         headers: {
@@ -188,6 +191,7 @@ describe('Send request to platform api', () => {
       githubrepository,
       githubsha,
       slackchannel,
+      image,
     );
     expect(axios.post).toHaveBeenCalledWith(
       '/deployinfo/add',
@@ -199,6 +203,7 @@ describe('Send request to platform api', () => {
         githubrepository,
         githubsha,
         slackchannel,
+        image,
       },
       {
         headers: {

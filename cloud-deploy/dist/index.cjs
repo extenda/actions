@@ -113017,7 +113017,7 @@ var sendScaleSetup = /* @__PURE__ */ __name(async (service, projectid, region, p
   };
   return sendRequest2(url3, data);
 }, "sendScaleSetup");
-var sendDeployInfo = /* @__PURE__ */ __name(async (service, timestamp, version3, projectid, githubrepository, githubsha, slackchannel) => {
+var sendDeployInfo = /* @__PURE__ */ __name(async (service, timestamp, version3, projectid, githubrepository, githubsha, slackchannel, image) => {
   const url3 = "/deployinfo/add";
   const data = {
     service,
@@ -113026,7 +113026,8 @@ var sendDeployInfo = /* @__PURE__ */ __name(async (service, timestamp, version3,
     projectid,
     githubrepository,
     githubsha,
-    slackchannel
+    slackchannel,
+    image
   };
   return sendRequest2(url3, data);
 }, "sendDeployInfo");
@@ -114453,7 +114454,8 @@ var action5 = /* @__PURE__ */ __name(async () => {
           projectID,
           githubRepository,
           githubSHA,
-          slackChannel
+          slackChannel,
+          image
         )
       );
       if (!effectiveServeTraffic) {
@@ -114492,7 +114494,6 @@ var action5 = /* @__PURE__ */ __name(async () => {
     const deployData = {
       serviceName,
       projectID,
-      image,
       platform: platformGKE ? "kubernetes" : "cloud-run",
       type,
       protocol,

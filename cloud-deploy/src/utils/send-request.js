@@ -128,6 +128,7 @@ const sendDeployInfo = async (
   githubrepository,
   githubsha,
   slackchannel,
+  image,
 ) => {
   const url = '/deployinfo/add';
   const data = {
@@ -138,6 +139,7 @@ const sendDeployInfo = async (
     githubrepository,
     githubsha,
     slackchannel,
+    image,
   };
   return sendRequest(url, data);
 };
