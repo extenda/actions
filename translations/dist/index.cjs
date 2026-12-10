@@ -97521,6 +97521,7 @@ var CREATED = 201;
 var NOT_FOUND = 404;
 var UNPROCESSABLE_ENTITY = 422;
 var ANY_STATUS = { validateStatus: /* @__PURE__ */ __name(() => true, "validateStatus") };
+var MODULES_READ_TIMEOUT_MS = 1e4;
 function resolveBaseUrl(environment, apiUrl) {
   if (apiUrl) {
     return apiUrl.replace(/\/+$/, "");
@@ -97551,10 +97552,42 @@ async function getResolvedEntries(baseUrl, moduleId) {
   return null;
 }
 __name(getResolvedEntries, "getResolvedEntries");
-async function publishDefaultLayer(baseUrl, moduleId, entries, token) {
+async function getModuleHidden(baseUrl, moduleId) {
+  try {
+    const response = await axios_default.get(`${baseUrl}/api/v1/modules`, {
+      ...ANY_STATUS,
+      params: { includeHidden: true },
+      timeout: MODULES_READ_TIMEOUT_MS
+    });
+    return moduleHidden(response, moduleId);
+  } catch (error2) {
+    return unknownVisibility(error2.message);
+  }
+}
+__name(getModuleHidden, "getModuleHidden");
+function moduleHidden(response, moduleId) {
+  const modules = response.data?.modules;
+  if (response.status !== OK || !Array.isArray(modules)) {
+    return unknownVisibility(describe(response));
+  }
+  const match3 = modules.find((m2) => m2?.moduleId === moduleId);
+  if (!match3) {
+    return unknownVisibility(`${moduleId} is not in the module list`);
+  }
+  return match3.hidden === true;
+}
+__name(moduleHidden, "moduleHidden");
+function unknownVisibility(reason) {
+  warning(
+    `Could not read the module visibility: ${reason}. Publishing anyway.`
+  );
+  return null;
+}
+__name(unknownVisibility, "unknownVisibility");
+async function publishDefaultLayer(baseUrl, moduleId, { entries, hidden }, token) {
   const response = await axios_default.put(
     `${translationsUrl(baseUrl, moduleId)}/layers/default`,
-    { entries },
+    { entries, ...hidden && { hidden } },
     { ...ANY_STATUS, headers: { authorization: `Bearer ${token}` } }
   );
   if (response.status === OK || response.status === CREATED) {
@@ -97597,11 +97630,16 @@ async function action5() {
   const dir = getInput("path") || DEFAULT_PATH;
   const apiUrl = getInput("api-url");
   const dryRun = getInput("dry-run") === "true";
+  const hidden = getInput("hidden") === "true";
   const baseUrl = resolveBaseUrl(environment, apiUrl);
   const { file, entries } = loadTranslations(dir);
   info(`Loaded ${Object.keys(entries).length} entries from ${file}`);
-  const resolved = await getResolvedEntries(baseUrl, moduleId);
-  const unchanged = resolved !== null && (0, import_node_util4.isDeepStrictEqual)(resolved, entries);
+  const [resolved, currentHidden] = await Promise.all([
+    getResolvedEntries(baseUrl, moduleId),
+    getModuleHidden(baseUrl, moduleId)
+  ]);
+  const unchanged = resolved !== null && (0, import_node_util4.isDeepStrictEqual)(resolved, entries) && currentHidden ===
+  hidden;
   if (dryRun) {
     info(dryRunReport(unchanged, moduleId, baseUrl));
     return;
@@ -97617,7 +97655,7 @@ async function action5() {
   const { created } = await publishDefaultLayer(
     baseUrl,
     moduleId,
-    entries,
+    { entries, hidden },
     token
   );
   info(

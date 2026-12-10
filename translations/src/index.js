@@ -5,6 +5,7 @@ import { getIdToken, setupGcloud } from 'setup-gcloud/src/index.js';
 
 import { loadTranslations } from './load-translations.js';
 import {
+  getModuleHidden,
   getResolvedEntries,
   publishDefaultLayer,
   resolveBaseUrl,
@@ -23,6 +24,7 @@ async function action() {
   const dir = core.getInput('path') || DEFAULT_PATH;
   const apiUrl = core.getInput('api-url');
   const dryRun = core.getInput('dry-run') === 'true';
+  const hidden = core.getInput('hidden') === 'true';
 
   const baseUrl = resolveBaseUrl(environment, apiUrl);
   const { file, entries } = loadTranslations(dir);
@@ -32,8 +34,14 @@ async function action() {
   // A publish stores a new file version and invalidates every client's cached ETag, so an
   // unchanged file is not republished. The service has no per-layer read, so this compares
   // against the resolved read, where a managed override can hide the default layer's own state.
-  const resolved = await getResolvedEntries(baseUrl, moduleId);
-  const unchanged = resolved !== null && isDeepStrictEqual(resolved, entries);
+  const [resolved, currentHidden] = await Promise.all([
+    getResolvedEntries(baseUrl, moduleId),
+    getModuleHidden(baseUrl, moduleId),
+  ]);
+  const unchanged =
+    resolved !== null &&
+    isDeepStrictEqual(resolved, entries) &&
+    currentHidden === hidden;
 
   if (dryRun) {
     core.info(dryRunReport(unchanged, moduleId, baseUrl));
@@ -54,7 +62,7 @@ async function action() {
   const { created } = await publishDefaultLayer(
     baseUrl,
     moduleId,
-    entries,
+    { entries, hidden },
     token,
   );
 
