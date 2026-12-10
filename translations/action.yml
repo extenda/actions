@@ -28,6 +28,12 @@ inputs:
       Full base URL of the Translation Service API, overriding `environment`. Exists for
       Translation Service development.
     required: false
+  hidden:
+    description: |
+      If 'true', the module is hidden from the Translation Service module list.
+      Leaving it out, or any other value, makes the module visible.
+    required: false
+    default: 'false'
   dry-run:
     description: |
       If 'true', report whether a real run would publish or skip, without a PUT.

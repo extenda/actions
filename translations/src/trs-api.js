@@ -15,6 +15,7 @@ const UNPROCESSABLE_ENTITY = 422;
 
 // Every status is handled here, so none of them may reject the request.
 const ANY_STATUS = { validateStatus: () => true };
+const MODULES_READ_TIMEOUT_MS = 10_000;
 
 export function resolveBaseUrl(environment, apiUrl) {
   if (apiUrl) {
@@ -52,10 +53,49 @@ export async function getResolvedEntries(baseUrl, moduleId) {
   return null;
 }
 
-export async function publishDefaultLayer(baseUrl, moduleId, entries, token) {
+export async function getModuleHidden(baseUrl, moduleId) {
+  try {
+    const response = await axios.get(`${baseUrl}/api/v1/modules`, {
+      ...ANY_STATUS,
+      params: { includeHidden: true },
+      timeout: MODULES_READ_TIMEOUT_MS,
+    });
+
+    return moduleHidden(response, moduleId);
+  } catch (error) {
+    return unknownVisibility(error.message);
+  }
+}
+
+function moduleHidden(response, moduleId) {
+  const modules = response.data?.modules;
+  if (response.status !== OK || !Array.isArray(modules)) {
+    return unknownVisibility(describe(response));
+  }
+
+  const match = modules.find((m) => m?.moduleId === moduleId);
+
+  return match?.hidden === true;
+}
+
+// The read only feeds the unchanged check, so an unknown visibility means publish.
+function unknownVisibility(reason) {
+  core.warning(
+    `Could not read the module visibility: ${reason}. Publishing anyway.`,
+  );
+
+  return null;
+}
+
+export async function publishDefaultLayer(
+  baseUrl,
+  moduleId,
+  { entries, hidden },
+  token,
+) {
   const response = await axios.put(
     `${translationsUrl(baseUrl, moduleId)}/layers/default`,
-    { entries },
+    { entries, ...(hidden && { hidden }) },
     { ...ANY_STATUS, headers: { authorization: `Bearer ${token}` } },
   );
 
