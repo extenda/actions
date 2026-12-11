@@ -65,6 +65,18 @@ inputs:
       The channel to use is found from the provided `service-account-key`.
     required: false
     default: 'true'
+  log-findings:
+    description: >
+      Print the compact findings report to the job log in a collapsed `Trivy findings` group, so it can be read
+      through the GitHub API (the job summary cannot).
+    required: false
+    default: 'true'
+  upload-report:
+    description: >
+      Upload the JSON report as the workflow artifact `trivy-report` (7 days retention), so it can be read through
+      the GitHub API. The upload is skipped with a warning if an artifact with that name already exists in the run.
+    required: false
+    default: 'true'
 outputs:
   spdx-sbom:
     description: The generated SPDX SBOM file.

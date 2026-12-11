@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+
+import { DefaultArtifactClient } from '@actions/artifact';
 import * as core from '@actions/core';
 
 import { withGcloud } from '../../setup-gcloud/src/index.js';
@@ -10,6 +13,48 @@ import uploadSbom from './upload-sbom.js';
 
 const DEFAULT_ATTESTATION_KEY_URI =
   'gcpkms://projects/platform-prod-2481/locations/europe-west1/keyRings/sbom-keyring/cryptoKeys/sbom-attestor-key/cryptoKeyVersions/1';
+
+const REPORT_ARTIFACT_NAME = 'trivy-report';
+const REPORT_RETENTION_DAYS = 7;
+
+/**
+ * Print the compact text report to the job log in a collapsed group so it can be read through the API.
+ */
+const logFindingsToJobLog = (scanResult) => {
+  const textPath = scanResult.report?.text;
+  const text =
+    textPath && fs.existsSync(textPath)
+      ? fs.readFileSync(textPath, 'utf8')
+      : '';
+  if (!text || text.includes('No vulnerabilities found')) {
+    core.info('Trivy found no vulnerabilities.');
+    return;
+  }
+  core.startGroup('Trivy findings');
+  core.info(text);
+  core.endGroup();
+};
+
+/**
+ * Upload the JSON report as a workflow artifact. Failures are reported as warnings.
+ */
+const uploadJsonReport = async (scanResult) => {
+  const jsonPath = scanResult.report?.json;
+  if (!jsonPath || !fs.existsSync(jsonPath)) {
+    core.warning('Trivy JSON report not found, skipping report upload.');
+    return;
+  }
+  try {
+    await new DefaultArtifactClient().uploadArtifact(
+      REPORT_ARTIFACT_NAME,
+      [jsonPath],
+      '.',
+      { retentionDays: REPORT_RETENTION_DAYS },
+    );
+  } catch (err) {
+    core.warning(`Failed to upload Trivy report artifact: ${err.message}`);
+  }
+};
 
 /**
  * Scan an image with Trivy and handle the results according to the specified options. This includes uploading
@@ -29,6 +74,8 @@ const DEFAULT_ATTESTATION_KEY_URI =
  * @param notifySlackOnVulnerabilities - Whether to send a Slack notification if vulnerabilities are found
  * @param uploadSbomArtifacts - Whether to upload SBOM artifacts to Artifact Registry
  * @param attestationKeyUri - The KMS key URI to use for signing the SBOM attestations. If omitted, the default binary authz key is used. Pass `null` to upload SBOMs without attestation.
+ * @param logFindings - Whether to print the text report to the job log
+ * @param uploadReport - Whether to upload the JSON report as the `trivy-report` artifact
  * @return {Promise<{success: boolean, image: string, summary: {message: string, critical: int, high: int, cvssScore: Number}, sbom: {spdx: string, cdx: string}, report: {json: string, text: string}}>}
  */
 const trivy = async (
@@ -44,6 +91,8 @@ const trivy = async (
     scoreThreshold = 9.5,
     uploadSbomArtifacts = false,
     attestationKeyUri = DEFAULT_ATTESTATION_KEY_URI,
+    logFindings = false,
+    uploadReport = false,
   } = {},
 ) =>
   withGcloud(serviceAccountKey, async () => {
@@ -62,6 +111,14 @@ const trivy = async (
     const summaryUrl = await writeTrivyJobSummary(scanResult);
     if (summaryUrl) {
       core.notice(`Trivy summary is available on the run page: ${summaryUrl}`);
+    }
+
+    if (logFindings) {
+      logFindingsToJobLog(scanResult);
+    }
+
+    if (uploadReport) {
+      await uploadJsonReport(scanResult);
     }
 
     if (uploadSbomArtifacts) {
@@ -108,6 +165,8 @@ const action = async () => {
     'notify-slack-on-vulnerabilities',
   );
   const uploadSbomArtifacts = core.getBooleanInput('upload-sbom');
+  const logFindings = core.getBooleanInput('log-findings');
+  const uploadReport = core.getBooleanInput('upload-report');
   const attestationKeyUri = core.getInput('sbom-attestation-key-uri');
   const resolvedAttestationKeyUri =
     attestationKeyUri === 'none' ? null : attestationKeyUri || undefined;
@@ -127,6 +186,8 @@ const action = async () => {
         : undefined,
     notifySlackOnVulnerabilities,
     uploadSbomArtifacts,
+    logFindings,
+    uploadReport,
     attestationKeyUri: resolvedAttestationKeyUri,
   });
 };
