@@ -120,27 +120,8 @@ const sendScaleSetup = async (
   return sendRequest(url, data);
 };
 
-const sendDeployInfo = async (
-  service,
-  timestamp,
-  version,
-  projectid,
-  githubrepository,
-  githubsha,
-  slackchannel,
-) => {
-  const url = '/deployinfo/add';
-  const data = {
-    service,
-    timestamp,
-    version,
-    projectid,
-    githubrepository,
-    githubsha,
-    slackchannel,
-  };
-  return sendRequest(url, data);
-};
+const sendDeployInfo = async (deployInfo) =>
+  sendRequest('/deployinfo/add', deployInfo);
 
 const saveVulnerabilities = async (
   service,

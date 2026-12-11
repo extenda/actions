@@ -113017,19 +113017,8 @@ var sendScaleSetup = /* @__PURE__ */ __name(async (service, projectid, region, p
   };
   return sendRequest2(url3, data);
 }, "sendScaleSetup");
-var sendDeployInfo = /* @__PURE__ */ __name(async (service, timestamp, version3, projectid, githubrepository, githubsha, slackchannel) => {
-  const url3 = "/deployinfo/add";
-  const data = {
-    service,
-    timestamp,
-    version: version3,
-    projectid,
-    githubrepository,
-    githubsha,
-    slackchannel
-  };
-  return sendRequest2(url3, data);
-}, "sendDeployInfo");
+var sendDeployInfo = /* @__PURE__ */ __name(async (deployInfo) => sendRequest2("/deployinfo/add", deployInfo), "sendDepl\
+oyInfo");
 var saveVulnerabilities = /* @__PURE__ */ __name(async (service, reportJson, labels, githubRepository) => {
   const url3 = "/security/vulnerabilities";
   const data = {
@@ -114446,15 +114435,16 @@ var action5 = /* @__PURE__ */ __name(async () => {
         "CLAN_SLACK_CHANNEL"
       );
       requests.push(
-        sendDeployInfo(
-          serviceName,
+        sendDeployInfo({
+          service: serviceName,
           timestamp,
-          version3,
-          projectID,
-          githubRepository,
-          githubSHA,
-          slackChannel
-        )
+          version: version3,
+          projectid: projectID,
+          githubrepository: githubRepository,
+          githubsha: githubSHA,
+          slackchannel: slackChannel,
+          image
+        })
       );
       if (!effectiveServeTraffic) {
         const serviceInfo = {

@@ -306,6 +306,9 @@ describe('Action', () => {
     await action();
     expect(sendScaleSetup).toHaveBeenCalledTimes(1);
     expect(sendDeployInfo).toHaveBeenCalledTimes(1);
+    expect(sendDeployInfo).toHaveBeenCalledWith(
+      expect.objectContaining({ image: 'gcr.io/project/image@sha256:1' }),
+    );
   });
 
   test('It will register automatic canary when serve-traffic is false and canary is enabled', async () => {
