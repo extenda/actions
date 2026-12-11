@@ -146,7 +146,7 @@ describe('Send request to platform api', () => {
   it('should send deploy information request successfully', async () => {
     getToken.mockResolvedValue('token');
     axios.post.mockResolvedValue({ status: 200 });
-    await sendDeployInfo(
+    await sendDeployInfo({
       service,
       timestamp,
       version,
@@ -155,7 +155,7 @@ describe('Send request to platform api', () => {
       githubsha,
       slackchannel,
       image,
-    );
+    });
     expect(axios.post).toHaveBeenCalledWith(
       '/deployinfo/add',
       {
@@ -183,7 +183,7 @@ describe('Send request to platform api', () => {
   it('should log error on request failure for sendDeployInfo', async () => {
     getToken.mockResolvedValue('token');
     axios.post.mockRejectedValue('some error');
-    await sendDeployInfo(
+    await sendDeployInfo({
       service,
       timestamp,
       version,
@@ -192,7 +192,7 @@ describe('Send request to platform api', () => {
       githubsha,
       slackchannel,
       image,
-    );
+    });
     expect(axios.post).toHaveBeenCalledWith(
       '/deployinfo/add',
       {

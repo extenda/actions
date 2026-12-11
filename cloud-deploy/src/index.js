@@ -288,16 +288,16 @@ const action = async () => {
       );
 
       requests.push(
-        sendDeployInfo(
-          serviceName,
+        sendDeployInfo({
+          service: serviceName,
           timestamp,
           version,
-          projectID,
-          githubRepository,
-          githubSHA,
-          slackChannel,
+          projectid: projectID,
+          githubrepository: githubRepository,
+          githubsha: githubSHA,
+          slackchannel: slackChannel,
           image,
-        ),
+        }),
       );
 
       if (!effectiveServeTraffic) {

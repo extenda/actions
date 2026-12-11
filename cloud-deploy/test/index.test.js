@@ -306,8 +306,8 @@ describe('Action', () => {
     await action();
     expect(sendScaleSetup).toHaveBeenCalledTimes(1);
     expect(sendDeployInfo).toHaveBeenCalledTimes(1);
-    expect(sendDeployInfo.mock.calls[0][7]).toBe(
-      'gcr.io/project/image@sha256:1',
+    expect(sendDeployInfo).toHaveBeenCalledWith(
+      expect.objectContaining({ image: 'gcr.io/project/image@sha256:1' }),
     );
   });
 
