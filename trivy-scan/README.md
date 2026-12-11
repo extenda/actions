@@ -130,6 +130,14 @@ The action provides outputs for all generated files, which can be used in subseq
       ${{ steps.scan.outputs.text-report }}
 ```
 
+## Findings outside the job summary
+
+The job summary is not available through the GitHub API. By default the action therefore also prints the findings
+(severity, ID, package, installed and fixed version) to the job log in a collapsed `Trivy findings` group, and uploads
+the JSON report as the artifact `trivy-report` with 7 days retention. Set `log-findings: false` or
+`upload-report: false` to turn either off. If a job runs several scans, set `upload-report: false` on all but one.
+Upload failures are reported as warnings and never fail the action.
+
 ## Inputs
 
 | Input                             | Description                                                                                                                                | Required | Default         |
@@ -144,6 +152,9 @@ The action provides outputs for all generated files, which can be used in subseq
 | `trivy-version`                   | The version of Trivy to use for scanning. Use `latest` for the most recent version or specify a specific version.                         | No       | `v0.69.3`       |
 | `timeout`                         | Maximum time for each Trivy invocation (e.g., `5m0s`, `10m0s`). Note: Trivy is invoked multiple times, so total runtime will be longer.    | No       | `5m0s`          |
 | `notify-slack-on-vulnerabilities` | Whether to send a notification to Slack if vulnerabilities are found. The Slack channel is determined from the service account key.        | No       | `true`          |
+
+| `log-findings`                    | Print the compact findings report to the job log in a collapsed `Trivy findings` group (or a single line if nothing is found). Readable through the job logs API. | No | `true` |
+| `upload-report`                   | Upload the JSON report as the workflow artifact `trivy-report` (7 days retention). Readable through the run artifacts API. Only one scan per run can upload (the installed `@actions/artifact` cannot overwrite); a later upload with the same name only warns. | No | `true` |
 
 ## Outputs
 
