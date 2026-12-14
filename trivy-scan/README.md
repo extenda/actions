@@ -135,7 +135,7 @@ The action provides outputs for all generated files, which can be used in subseq
 The job summary is not available through the GitHub API. By default the action therefore also prints the findings
 (severity, ID, package, installed and fixed version) to the job log in a collapsed `Trivy findings` group, and uploads
 the JSON report as the artifact `trivy-report` with 7 days retention. Set `log-findings: false` or
-`upload-report: false` to turn either off. If a job runs several scans, set `upload-report: false` on all but one.
+`upload-report: false` to turn either off. If a job runs several scans, the last one replaces the artifact; set `upload-report: false` on the others.
 Upload failures are reported as warnings and never fail the action.
 
 ## Inputs
@@ -154,7 +154,7 @@ Upload failures are reported as warnings and never fail the action.
 | `notify-slack-on-vulnerabilities` | Whether to send a notification to Slack if vulnerabilities are found. The Slack channel is determined from the service account key.        | No       | `true`          |
 
 | `log-findings`                    | Print the compact findings report to the job log in a collapsed `Trivy findings` group (or a single line if nothing is found). Readable through the job logs API. | No | `true` |
-| `upload-report`                   | Upload the JSON report as the workflow artifact `trivy-report` (7 days retention). Readable through the run artifacts API. Only one scan per run can upload (the installed `@actions/artifact` cannot overwrite); a later upload with the same name only warns. | No | `true` |
+| `upload-report`                   | Upload the JSON report as the workflow artifact `trivy-report` (7 days retention). Readable through the run artifacts API. An existing `trivy-report` in the same run is replaced, so the last scan wins. | No | `true` |
 
 ## Outputs
 

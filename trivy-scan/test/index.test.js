@@ -222,6 +222,7 @@ test('Action maps sbom attestation key input before uploading SBOMs', async () =
 describe('findings in the job log and report artifact', () => {
   let dir;
   let uploadArtifact;
+  let deleteArtifact;
   const TEXT =
     'Total: 1\nSeverity Vulnerability Package\nHIGH CVE-1 pkg 1.0 1.1\n';
 
@@ -229,8 +230,10 @@ describe('findings in the job log and report artifact', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trivy-test-'));
     fs.writeFileSync(path.join(dir, 'report.json'), '{}');
     uploadArtifact = vi.fn().mockResolvedValue({ id: 1 });
+    deleteArtifact = vi.fn().mockResolvedValue({ id: 1 });
     DefaultArtifactClient.mockImplementation(function () {
       this.uploadArtifact = uploadArtifact;
+      this.deleteArtifact = deleteArtifact;
     });
   });
 
@@ -279,6 +282,16 @@ describe('findings in the job log and report artifact', () => {
     await action();
     expect(core.startGroup).not.toHaveBeenCalledWith('Trivy findings');
     expect(uploadArtifact).not.toHaveBeenCalled();
+  });
+
+  test('replaces an existing report, and uploads when there is none', async () => {
+    setInput(false, false, false, '', false, true);
+    scan(TEXT);
+    deleteArtifact.mockRejectedValueOnce(new Error('not found'));
+    await action();
+    expect(deleteArtifact).toHaveBeenCalledWith('trivy-report');
+    expect(uploadArtifact).toHaveBeenCalled();
+    expect(core.warning).not.toHaveBeenCalled();
   });
 
   test('upload failure only warns', async () => {

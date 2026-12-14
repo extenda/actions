@@ -45,12 +45,16 @@ const uploadJsonReport = async (scanResult) => {
     return;
   }
   try {
-    await new DefaultArtifactClient().uploadArtifact(
-      REPORT_ARTIFACT_NAME,
-      [jsonPath],
-      '.',
-      { retentionDays: REPORT_RETENTION_DAYS },
-    );
+    const client = new DefaultArtifactClient();
+    try {
+      // Replace a report left by an earlier scan in the same run.
+      await client.deleteArtifact(REPORT_ARTIFACT_NAME);
+    } catch {
+      core.debug(`No earlier ${REPORT_ARTIFACT_NAME} artifact to replace.`);
+    }
+    await client.uploadArtifact(REPORT_ARTIFACT_NAME, [jsonPath], '.', {
+      retentionDays: REPORT_RETENTION_DAYS,
+    });
   } catch (err) {
     core.warning(`Failed to upload Trivy report artifact: ${err.message}`);
   }
