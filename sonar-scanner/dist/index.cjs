@@ -70267,7 +70267,6 @@ var require_semver3 = __commonJS({
     src[t2.COMPARATORTRIM] = "(\\s*)" + src[t2.GTLT] + "\\s*(" + src[t2.LOOSEPLAIN] + "|" + src[t2.XRANGEPLAIN] + ")";
     re2[t2.COMPARATORTRIM] = new RegExp(src[t2.COMPARATORTRIM], "g");
     safeRe[t2.COMPARATORTRIM] = new RegExp(makeSafeRe(src[t2.COMPARATORTRIM]), "g");
-    var comparatorTrimReplace = "$1$2$3";
     tok("HYPHENRANGE");
     src[t2.HYPHENRANGE] = "^\\s*(" + src[t2.XRANGEPLAIN] + ")\\s+-\\s+(" + src[t2.XRANGEPLAIN] + ")\\s*$";
     tok("HYPHENRANGELOOSE");
@@ -70856,13 +70855,211 @@ var require_semver3 = __commonJS({
     Range.prototype.toString = function() {
       return this.range;
     };
+    function isWhitespace(char) {
+      var code = char && char.charCodeAt(0);
+      return code >= 9 && code <= 13 || code === 32 || code === 160 || code === 5760 || code >= 8192 && code <= 8202 || code ===
+      8232 || code === 8233 || code === 8239 || code === 8287 || code === 12288 || code === 65279;
+    }
+    __name(isWhitespace, "isWhitespace");
+    function isVersionPrefix(char) {
+      return char === "v" || char === "=" || isWhitespace(char);
+    }
+    __name(isVersionPrefix, "isVersionPrefix");
+    function isDigit(char) {
+      return char !== void 0 && char >= "0" && char <= "9";
+    }
+    __name(isDigit, "isDigit");
+    function isLetter(char) {
+      return char !== void 0 && (char >= "a" && char <= "z" || char >= "A" && char <= "Z");
+    }
+    __name(isLetter, "isLetter");
+    function isIdentifierCharacter(char) {
+      return isDigit(char) || isLetter(char) || char === "-";
+    }
+    __name(isIdentifierCharacter, "isIdentifierCharacter");
+    function isVersionStart(char) {
+      return isDigit(char) || char === "x" || char === "X" || char === "*";
+    }
+    __name(isVersionStart, "isVersionStart");
+    function findDigitsEndIndex(range3, start, limit, digitRuns) {
+      if (!isDigit(range3[start])) {
+        return start;
+      }
+      if (start >= digitRuns.start && start < digitRuns.end) {
+        return Math.min(start + limit, digitRuns.end);
+      }
+      if (start >= digitRuns.previousStart && start < digitRuns.previousEnd) {
+        return Math.min(start + limit, digitRuns.previousEnd);
+      }
+      var end = start + 1;
+      while (isDigit(range3[end])) {
+        end++;
+      }
+      digitRuns.previousStart = digitRuns.start;
+      digitRuns.previousEnd = digitRuns.end;
+      digitRuns.start = start;
+      digitRuns.end = end;
+      return Math.min(start + limit, end);
+    }
+    __name(findDigitsEndIndex, "findDigitsEndIndex");
+    function findVersionNumberEndIndex(range3, start, loose, digitRuns) {
+      if (!loose && range3[start] === "0") {
+        return start + 1;
+      }
+      return findDigitsEndIndex(range3, start, loose ? MAX_LENGTH : MAX_LENGTH + 1, digitRuns);
+    }
+    __name(findVersionNumberEndIndex, "findVersionNumberEndIndex");
+    function findPrereleaseIdentifierEndIndex(range3, start, loose, digitRuns) {
+      if (isDigit(range3[start])) {
+        return findVersionNumberEndIndex(range3, start, loose, digitRuns);
+      }
+      if (!isLetter(range3[start]) && range3[start] !== "-") {
+        return start;
+      }
+      var end = start + 1;
+      var limit = end + MAX_SAFE_BUILD_LENGTH;
+      while (end < limit && isIdentifierCharacter(range3[end])) {
+        end++;
+      }
+      return end;
+    }
+    __name(findPrereleaseIdentifierEndIndex, "findPrereleaseIdentifierEndIndex");
+    function findPrereleaseEndIndex(range3, start, loose, digitRuns) {
+      var hyphen = range3[start] === "-";
+      if (!loose && !hyphen) {
+        return start;
+      }
+      var identifierStart = start + (hyphen ? 1 : 0);
+      var end = findPrereleaseIdentifierEndIndex(range3, identifierStart, loose, digitRuns);
+      if (end === identifierStart) {
+        if (!loose || !hyphen) {
+          return start;
+        }
+        end = findPrereleaseIdentifierEndIndex(range3, start, loose, digitRuns);
+      }
+      while (range3[end] === ".") {
+        var next = findPrereleaseIdentifierEndIndex(range3, end + 1, loose, digitRuns);
+        if (next === end + 1) {
+          break;
+        }
+        end = next;
+      }
+      return end;
+    }
+    __name(findPrereleaseEndIndex, "findPrereleaseEndIndex");
+    function findBuildEndIndex(range3, start) {
+      if (range3[start] !== "+") {
+        return start;
+      }
+      var end = start + 1;
+      do {
+        var identifierStart = end;
+        while (end - identifierStart < MAX_SAFE_BUILD_LENGTH && isIdentifierCharacter(range3[end])) {
+          end++;
+        }
+        if (end === identifierStart) {
+          return identifierStart === start + 1 ? start : end - 1;
+        }
+        if (range3[end] !== ".") {
+          return end;
+        }
+        end++;
+      } while (true);
+    }
+    __name(findBuildEndIndex, "findBuildEndIndex");
+    function findLooseFullVersionEndIndex(range3, start, digitRuns) {
+      var end = start;
+      for (var component = 0; component < 3; component++) {
+        var next = findVersionNumberEndIndex(range3, end, true, digitRuns);
+        if (next === end) {
+          return start;
+        }
+        end = next;
+        if (component < 2) {
+          if (range3[end] !== ".") {
+            return start;
+          }
+          end++;
+        }
+      }
+      return findBuildEndIndex(range3, findPrereleaseEndIndex(range3, end, true, digitRuns));
+    }
+    __name(findLooseFullVersionEndIndex, "findLooseFullVersionEndIndex");
+    function findPartialVersionComponentEndIndex(range3, start, digitRuns) {
+      if (isDigit(range3[start])) {
+        return findVersionNumberEndIndex(range3, start, false, digitRuns);
+      }
+      return isVersionStart(range3[start]) ? start + 1 : start;
+    }
+    __name(findPartialVersionComponentEndIndex, "findPartialVersionComponentEndIndex");
+    function findVersionEndIndex(range3, start, digitRuns) {
+      var end = findLooseFullVersionEndIndex(range3, start, digitRuns);
+      if (end !== start) {
+        return end;
+      }
+      end = findPartialVersionComponentEndIndex(range3, start, digitRuns);
+      for (var component = 0; component < 2; component++) {
+        if (range3[end] !== ".") {
+          return end;
+        }
+        var next = findPartialVersionComponentEndIndex(range3, end + 1, digitRuns);
+        if (next === end + 1) {
+          return end;
+        }
+        end = next;
+      }
+      return findBuildEndIndex(range3, findPrereleaseEndIndex(range3, end, false, digitRuns));
+    }
+    __name(findVersionEndIndex, "findVersionEndIndex");
+    function findRemovableWhitespaceIndex(range3, position) {
+      if (isWhitespace(range3[position])) {
+        position++;
+      }
+      if (range3[position] === "<" || range3[position] === ">") {
+        position++;
+      }
+      if (range3[position] === "=") {
+        position++;
+      }
+      return isWhitespace(range3[position]) ? position : -1;
+    }
+    __name(findRemovableWhitespaceIndex, "findRemovableWhitespaceIndex");
+    function trimComparatorWhitespace(range3) {
+      var result2 = "";
+      var copyFrom = 0;
+      var cursor = 0;
+      var digitRuns = { start: -1, end: -1, previousStart: -1, previousEnd: -1 };
+      while (cursor < range3.length) {
+        var matchStart = cursor;
+        if (range3[cursor] === "<" || range3[cursor] === ">") {
+          cursor++;
+        } else if (!isVersionPrefix(range3[cursor]) && !isVersionStart(range3[cursor])) {
+          cursor++;
+          continue;
+        }
+        while (cursor < range3.length && isVersionPrefix(range3[cursor])) {
+          cursor++;
+        }
+        if (!isVersionStart(range3[cursor])) {
+          continue;
+        }
+        var whitespacePosition = findRemovableWhitespaceIndex(range3, matchStart);
+        if (whitespacePosition !== -1) {
+          result2 += range3.slice(copyFrom, whitespacePosition);
+          copyFrom = whitespacePosition + 1;
+        }
+        cursor = findVersionEndIndex(range3, cursor, digitRuns);
+      }
+      return result2 + range3.slice(copyFrom);
+    }
+    __name(trimComparatorWhitespace, "trimComparatorWhitespace");
     Range.prototype.parseRange = function(range3) {
       var loose = this.options.loose;
       var hr2 = loose ? safeRe[t2.HYPHENRANGELOOSE] : safeRe[t2.HYPHENRANGE];
       range3 = range3.replace(hr2, hyphenReplace);
       debug2("hyphen replace", range3);
-      range3 = range3.replace(safeRe[t2.COMPARATORTRIM], comparatorTrimReplace);
-      debug2("comparator trim", range3, safeRe[t2.COMPARATORTRIM]);
+      range3 = trimComparatorWhitespace(range3);
+      debug2("comparator trim", range3);
       range3 = range3.replace(safeRe[t2.TILDETRIM], tildeTrimReplace);
       range3 = range3.replace(safeRe[t2.CARETTRIM], caretTrimReplace);
       range3 = range3.split(/\s+/).join(" ");
@@ -80345,7 +80542,6 @@ var require_semver4 = __commonJS({
     src[t2.COMPARATORTRIM] = "(\\s*)" + src[t2.GTLT] + "\\s*(" + src[t2.LOOSEPLAIN] + "|" + src[t2.XRANGEPLAIN] + ")";
     re2[t2.COMPARATORTRIM] = new RegExp(src[t2.COMPARATORTRIM], "g");
     safeRe[t2.COMPARATORTRIM] = new RegExp(makeSafeRe(src[t2.COMPARATORTRIM]), "g");
-    var comparatorTrimReplace = "$1$2$3";
     tok("HYPHENRANGE");
     src[t2.HYPHENRANGE] = "^\\s*(" + src[t2.XRANGEPLAIN] + ")\\s+-\\s+(" + src[t2.XRANGEPLAIN] + ")\\s*$";
     tok("HYPHENRANGELOOSE");
@@ -80934,13 +81130,211 @@ var require_semver4 = __commonJS({
     Range.prototype.toString = function() {
       return this.range;
     };
+    function isWhitespace(char) {
+      var code = char && char.charCodeAt(0);
+      return code >= 9 && code <= 13 || code === 32 || code === 160 || code === 5760 || code >= 8192 && code <= 8202 || code ===
+      8232 || code === 8233 || code === 8239 || code === 8287 || code === 12288 || code === 65279;
+    }
+    __name(isWhitespace, "isWhitespace");
+    function isVersionPrefix(char) {
+      return char === "v" || char === "=" || isWhitespace(char);
+    }
+    __name(isVersionPrefix, "isVersionPrefix");
+    function isDigit(char) {
+      return char !== void 0 && char >= "0" && char <= "9";
+    }
+    __name(isDigit, "isDigit");
+    function isLetter(char) {
+      return char !== void 0 && (char >= "a" && char <= "z" || char >= "A" && char <= "Z");
+    }
+    __name(isLetter, "isLetter");
+    function isIdentifierCharacter(char) {
+      return isDigit(char) || isLetter(char) || char === "-";
+    }
+    __name(isIdentifierCharacter, "isIdentifierCharacter");
+    function isVersionStart(char) {
+      return isDigit(char) || char === "x" || char === "X" || char === "*";
+    }
+    __name(isVersionStart, "isVersionStart");
+    function findDigitsEndIndex(range3, start, limit, digitRuns) {
+      if (!isDigit(range3[start])) {
+        return start;
+      }
+      if (start >= digitRuns.start && start < digitRuns.end) {
+        return Math.min(start + limit, digitRuns.end);
+      }
+      if (start >= digitRuns.previousStart && start < digitRuns.previousEnd) {
+        return Math.min(start + limit, digitRuns.previousEnd);
+      }
+      var end = start + 1;
+      while (isDigit(range3[end])) {
+        end++;
+      }
+      digitRuns.previousStart = digitRuns.start;
+      digitRuns.previousEnd = digitRuns.end;
+      digitRuns.start = start;
+      digitRuns.end = end;
+      return Math.min(start + limit, end);
+    }
+    __name(findDigitsEndIndex, "findDigitsEndIndex");
+    function findVersionNumberEndIndex(range3, start, loose, digitRuns) {
+      if (!loose && range3[start] === "0") {
+        return start + 1;
+      }
+      return findDigitsEndIndex(range3, start, loose ? MAX_LENGTH : MAX_LENGTH + 1, digitRuns);
+    }
+    __name(findVersionNumberEndIndex, "findVersionNumberEndIndex");
+    function findPrereleaseIdentifierEndIndex(range3, start, loose, digitRuns) {
+      if (isDigit(range3[start])) {
+        return findVersionNumberEndIndex(range3, start, loose, digitRuns);
+      }
+      if (!isLetter(range3[start]) && range3[start] !== "-") {
+        return start;
+      }
+      var end = start + 1;
+      var limit = end + MAX_SAFE_BUILD_LENGTH;
+      while (end < limit && isIdentifierCharacter(range3[end])) {
+        end++;
+      }
+      return end;
+    }
+    __name(findPrereleaseIdentifierEndIndex, "findPrereleaseIdentifierEndIndex");
+    function findPrereleaseEndIndex(range3, start, loose, digitRuns) {
+      var hyphen = range3[start] === "-";
+      if (!loose && !hyphen) {
+        return start;
+      }
+      var identifierStart = start + (hyphen ? 1 : 0);
+      var end = findPrereleaseIdentifierEndIndex(range3, identifierStart, loose, digitRuns);
+      if (end === identifierStart) {
+        if (!loose || !hyphen) {
+          return start;
+        }
+        end = findPrereleaseIdentifierEndIndex(range3, start, loose, digitRuns);
+      }
+      while (range3[end] === ".") {
+        var next = findPrereleaseIdentifierEndIndex(range3, end + 1, loose, digitRuns);
+        if (next === end + 1) {
+          break;
+        }
+        end = next;
+      }
+      return end;
+    }
+    __name(findPrereleaseEndIndex, "findPrereleaseEndIndex");
+    function findBuildEndIndex(range3, start) {
+      if (range3[start] !== "+") {
+        return start;
+      }
+      var end = start + 1;
+      do {
+        var identifierStart = end;
+        while (end - identifierStart < MAX_SAFE_BUILD_LENGTH && isIdentifierCharacter(range3[end])) {
+          end++;
+        }
+        if (end === identifierStart) {
+          return identifierStart === start + 1 ? start : end - 1;
+        }
+        if (range3[end] !== ".") {
+          return end;
+        }
+        end++;
+      } while (true);
+    }
+    __name(findBuildEndIndex, "findBuildEndIndex");
+    function findLooseFullVersionEndIndex(range3, start, digitRuns) {
+      var end = start;
+      for (var component = 0; component < 3; component++) {
+        var next = findVersionNumberEndIndex(range3, end, true, digitRuns);
+        if (next === end) {
+          return start;
+        }
+        end = next;
+        if (component < 2) {
+          if (range3[end] !== ".") {
+            return start;
+          }
+          end++;
+        }
+      }
+      return findBuildEndIndex(range3, findPrereleaseEndIndex(range3, end, true, digitRuns));
+    }
+    __name(findLooseFullVersionEndIndex, "findLooseFullVersionEndIndex");
+    function findPartialVersionComponentEndIndex(range3, start, digitRuns) {
+      if (isDigit(range3[start])) {
+        return findVersionNumberEndIndex(range3, start, false, digitRuns);
+      }
+      return isVersionStart(range3[start]) ? start + 1 : start;
+    }
+    __name(findPartialVersionComponentEndIndex, "findPartialVersionComponentEndIndex");
+    function findVersionEndIndex(range3, start, digitRuns) {
+      var end = findLooseFullVersionEndIndex(range3, start, digitRuns);
+      if (end !== start) {
+        return end;
+      }
+      end = findPartialVersionComponentEndIndex(range3, start, digitRuns);
+      for (var component = 0; component < 2; component++) {
+        if (range3[end] !== ".") {
+          return end;
+        }
+        var next = findPartialVersionComponentEndIndex(range3, end + 1, digitRuns);
+        if (next === end + 1) {
+          return end;
+        }
+        end = next;
+      }
+      return findBuildEndIndex(range3, findPrereleaseEndIndex(range3, end, false, digitRuns));
+    }
+    __name(findVersionEndIndex, "findVersionEndIndex");
+    function findRemovableWhitespaceIndex(range3, position) {
+      if (isWhitespace(range3[position])) {
+        position++;
+      }
+      if (range3[position] === "<" || range3[position] === ">") {
+        position++;
+      }
+      if (range3[position] === "=") {
+        position++;
+      }
+      return isWhitespace(range3[position]) ? position : -1;
+    }
+    __name(findRemovableWhitespaceIndex, "findRemovableWhitespaceIndex");
+    function trimComparatorWhitespace(range3) {
+      var result2 = "";
+      var copyFrom = 0;
+      var cursor = 0;
+      var digitRuns = { start: -1, end: -1, previousStart: -1, previousEnd: -1 };
+      while (cursor < range3.length) {
+        var matchStart = cursor;
+        if (range3[cursor] === "<" || range3[cursor] === ">") {
+          cursor++;
+        } else if (!isVersionPrefix(range3[cursor]) && !isVersionStart(range3[cursor])) {
+          cursor++;
+          continue;
+        }
+        while (cursor < range3.length && isVersionPrefix(range3[cursor])) {
+          cursor++;
+        }
+        if (!isVersionStart(range3[cursor])) {
+          continue;
+        }
+        var whitespacePosition = findRemovableWhitespaceIndex(range3, matchStart);
+        if (whitespacePosition !== -1) {
+          result2 += range3.slice(copyFrom, whitespacePosition);
+          copyFrom = whitespacePosition + 1;
+        }
+        cursor = findVersionEndIndex(range3, cursor, digitRuns);
+      }
+      return result2 + range3.slice(copyFrom);
+    }
+    __name(trimComparatorWhitespace, "trimComparatorWhitespace");
     Range.prototype.parseRange = function(range3) {
       var loose = this.options.loose;
       var hr2 = loose ? safeRe[t2.HYPHENRANGELOOSE] : safeRe[t2.HYPHENRANGE];
       range3 = range3.replace(hr2, hyphenReplace);
       debug2("hyphen replace", range3);
-      range3 = range3.replace(safeRe[t2.COMPARATORTRIM], comparatorTrimReplace);
-      debug2("comparator trim", range3, safeRe[t2.COMPARATORTRIM]);
+      range3 = trimComparatorWhitespace(range3);
+      debug2("comparator trim", range3);
       range3 = range3.replace(safeRe[t2.TILDETRIM], tildeTrimReplace);
       range3 = range3.replace(safeRe[t2.CARETTRIM], caretTrimReplace);
       range3 = range3.split(/\s+/).join(" ");
@@ -85480,7 +85874,6 @@ var require_semver5 = __commonJS({
     src[COMPARATORTRIM] = "(\\s*)" + src[GTLT] + "\\s*(" + LOOSEPLAIN + "|" + src[XRANGEPLAIN] + ")";
     re2[COMPARATORTRIM] = new RegExp(src[COMPARATORTRIM], "g");
     safeRe[COMPARATORTRIM] = new RegExp(makeSafeRe(src[COMPARATORTRIM]), "g");
-    var comparatorTrimReplace = "$1$2$3";
     var HYPHENRANGE = R3++;
     src[HYPHENRANGE] = "^\\s*(" + src[XRANGEPLAIN] + ")\\s+-\\s+(" + src[XRANGEPLAIN] + ")\\s*$";
     var HYPHENRANGELOOSE = R3++;
@@ -86030,13 +86423,211 @@ var require_semver5 = __commonJS({
     Range.prototype.toString = function() {
       return this.range;
     };
+    function isWhitespace(char) {
+      var code = char && char.charCodeAt(0);
+      return code >= 9 && code <= 13 || code === 32 || code === 160 || code === 5760 || code >= 8192 && code <= 8202 || code ===
+      8232 || code === 8233 || code === 8239 || code === 8287 || code === 12288 || code === 65279;
+    }
+    __name(isWhitespace, "isWhitespace");
+    function isVersionPrefix(char) {
+      return char === "v" || char === "=" || isWhitespace(char);
+    }
+    __name(isVersionPrefix, "isVersionPrefix");
+    function isDigit(char) {
+      return char !== void 0 && char >= "0" && char <= "9";
+    }
+    __name(isDigit, "isDigit");
+    function isLetter(char) {
+      return char !== void 0 && (char >= "a" && char <= "z" || char >= "A" && char <= "Z");
+    }
+    __name(isLetter, "isLetter");
+    function isIdentifierCharacter(char) {
+      return isDigit(char) || isLetter(char) || char === "-";
+    }
+    __name(isIdentifierCharacter, "isIdentifierCharacter");
+    function isVersionStart(char) {
+      return isDigit(char) || char === "x" || char === "X" || char === "*";
+    }
+    __name(isVersionStart, "isVersionStart");
+    function findDigitsEndIndex(range3, start, limit, digitRuns) {
+      if (!isDigit(range3[start])) {
+        return start;
+      }
+      if (start >= digitRuns.start && start < digitRuns.end) {
+        return Math.min(start + limit, digitRuns.end);
+      }
+      if (start >= digitRuns.previousStart && start < digitRuns.previousEnd) {
+        return Math.min(start + limit, digitRuns.previousEnd);
+      }
+      var end = start + 1;
+      while (isDigit(range3[end])) {
+        end++;
+      }
+      digitRuns.previousStart = digitRuns.start;
+      digitRuns.previousEnd = digitRuns.end;
+      digitRuns.start = start;
+      digitRuns.end = end;
+      return Math.min(start + limit, end);
+    }
+    __name(findDigitsEndIndex, "findDigitsEndIndex");
+    function findVersionNumberEndIndex(range3, start, loose, digitRuns) {
+      if (!loose && range3[start] === "0") {
+        return start + 1;
+      }
+      return findDigitsEndIndex(range3, start, loose ? MAX_LENGTH : MAX_LENGTH + 1, digitRuns);
+    }
+    __name(findVersionNumberEndIndex, "findVersionNumberEndIndex");
+    function findPrereleaseIdentifierEndIndex(range3, start, loose, digitRuns) {
+      if (isDigit(range3[start])) {
+        return findVersionNumberEndIndex(range3, start, loose, digitRuns);
+      }
+      if (!isLetter(range3[start]) && range3[start] !== "-") {
+        return start;
+      }
+      var end = start + 1;
+      var limit = end + MAX_SAFE_BUILD_LENGTH;
+      while (end < limit && isIdentifierCharacter(range3[end])) {
+        end++;
+      }
+      return end;
+    }
+    __name(findPrereleaseIdentifierEndIndex, "findPrereleaseIdentifierEndIndex");
+    function findPrereleaseEndIndex(range3, start, loose, digitRuns) {
+      var hyphen = range3[start] === "-";
+      if (!loose && !hyphen) {
+        return start;
+      }
+      var identifierStart = start + (hyphen ? 1 : 0);
+      var end = findPrereleaseIdentifierEndIndex(range3, identifierStart, loose, digitRuns);
+      if (end === identifierStart) {
+        if (!loose || !hyphen) {
+          return start;
+        }
+        end = findPrereleaseIdentifierEndIndex(range3, start, loose, digitRuns);
+      }
+      while (range3[end] === ".") {
+        var next = findPrereleaseIdentifierEndIndex(range3, end + 1, loose, digitRuns);
+        if (next === end + 1) {
+          break;
+        }
+        end = next;
+      }
+      return end;
+    }
+    __name(findPrereleaseEndIndex, "findPrereleaseEndIndex");
+    function findBuildEndIndex(range3, start) {
+      if (range3[start] !== "+") {
+        return start;
+      }
+      var end = start + 1;
+      do {
+        var identifierStart = end;
+        while (end - identifierStart < MAX_SAFE_BUILD_LENGTH && isIdentifierCharacter(range3[end])) {
+          end++;
+        }
+        if (end === identifierStart) {
+          return identifierStart === start + 1 ? start : end - 1;
+        }
+        if (range3[end] !== ".") {
+          return end;
+        }
+        end++;
+      } while (true);
+    }
+    __name(findBuildEndIndex, "findBuildEndIndex");
+    function findLooseFullVersionEndIndex(range3, start, digitRuns) {
+      var end = start;
+      for (var component = 0; component < 3; component++) {
+        var next = findVersionNumberEndIndex(range3, end, true, digitRuns);
+        if (next === end) {
+          return start;
+        }
+        end = next;
+        if (component < 2) {
+          if (range3[end] !== ".") {
+            return start;
+          }
+          end++;
+        }
+      }
+      return findBuildEndIndex(range3, findPrereleaseEndIndex(range3, end, true, digitRuns));
+    }
+    __name(findLooseFullVersionEndIndex, "findLooseFullVersionEndIndex");
+    function findPartialVersionComponentEndIndex(range3, start, digitRuns) {
+      if (isDigit(range3[start])) {
+        return findVersionNumberEndIndex(range3, start, false, digitRuns);
+      }
+      return isVersionStart(range3[start]) ? start + 1 : start;
+    }
+    __name(findPartialVersionComponentEndIndex, "findPartialVersionComponentEndIndex");
+    function findVersionEndIndex(range3, start, digitRuns) {
+      var end = findLooseFullVersionEndIndex(range3, start, digitRuns);
+      if (end !== start) {
+        return end;
+      }
+      end = findPartialVersionComponentEndIndex(range3, start, digitRuns);
+      for (var component = 0; component < 2; component++) {
+        if (range3[end] !== ".") {
+          return end;
+        }
+        var next = findPartialVersionComponentEndIndex(range3, end + 1, digitRuns);
+        if (next === end + 1) {
+          return end;
+        }
+        end = next;
+      }
+      return findBuildEndIndex(range3, findPrereleaseEndIndex(range3, end, false, digitRuns));
+    }
+    __name(findVersionEndIndex, "findVersionEndIndex");
+    function findRemovableWhitespaceIndex(range3, position) {
+      if (isWhitespace(range3[position])) {
+        position++;
+      }
+      if (range3[position] === "<" || range3[position] === ">") {
+        position++;
+      }
+      if (range3[position] === "=") {
+        position++;
+      }
+      return isWhitespace(range3[position]) ? position : -1;
+    }
+    __name(findRemovableWhitespaceIndex, "findRemovableWhitespaceIndex");
+    function trimComparatorWhitespace(range3) {
+      var result2 = "";
+      var copyFrom = 0;
+      var cursor = 0;
+      var digitRuns = { start: -1, end: -1, previousStart: -1, previousEnd: -1 };
+      while (cursor < range3.length) {
+        var matchStart = cursor;
+        if (range3[cursor] === "<" || range3[cursor] === ">") {
+          cursor++;
+        } else if (!isVersionPrefix(range3[cursor]) && !isVersionStart(range3[cursor])) {
+          cursor++;
+          continue;
+        }
+        while (cursor < range3.length && isVersionPrefix(range3[cursor])) {
+          cursor++;
+        }
+        if (!isVersionStart(range3[cursor])) {
+          continue;
+        }
+        var whitespacePosition = findRemovableWhitespaceIndex(range3, matchStart);
+        if (whitespacePosition !== -1) {
+          result2 += range3.slice(copyFrom, whitespacePosition);
+          copyFrom = whitespacePosition + 1;
+        }
+        cursor = findVersionEndIndex(range3, cursor, digitRuns);
+      }
+      return result2 + range3.slice(copyFrom);
+    }
+    __name(trimComparatorWhitespace, "trimComparatorWhitespace");
     Range.prototype.parseRange = function(range3) {
       var loose = this.options.loose;
       var hr2 = loose ? safeRe[HYPHENRANGELOOSE] : safeRe[HYPHENRANGE];
       range3 = range3.replace(hr2, hyphenReplace);
       debug2("hyphen replace", range3);
-      range3 = range3.replace(safeRe[COMPARATORTRIM], comparatorTrimReplace);
-      debug2("comparator trim", range3, safeRe[COMPARATORTRIM]);
+      range3 = trimComparatorWhitespace(range3);
+      debug2("comparator trim", range3);
       range3 = range3.replace(safeRe[TILDETRIM], tildeTrimReplace);
       range3 = range3.replace(safeRe[CARETTRIM], caretTrimReplace);
       var compRe = loose ? safeRe[COMPARATORLOOSE] : safeRe[COMPARATOR];
