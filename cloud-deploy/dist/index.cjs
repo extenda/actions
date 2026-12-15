@@ -172761,12 +172761,15 @@ var uploadJsonReport = /* @__PURE__ */ __name(async (scanResult) => {
     return;
   }
   try {
-    await new DefaultArtifactClient().uploadArtifact(
-      REPORT_ARTIFACT_NAME,
-      [jsonPath],
-      ".",
-      { retentionDays: REPORT_RETENTION_DAYS }
-    );
+    const client2 = new DefaultArtifactClient();
+    try {
+      await client2.deleteArtifact(REPORT_ARTIFACT_NAME);
+    } catch {
+      debug(`No earlier ${REPORT_ARTIFACT_NAME} artifact to replace.`);
+    }
+    await client2.uploadArtifact(REPORT_ARTIFACT_NAME, [jsonPath], ".", {
+      retentionDays: REPORT_RETENTION_DAYS
+    });
   } catch (err) {
     warning(`Failed to upload Trivy report artifact: ${err.message}`);
   }
