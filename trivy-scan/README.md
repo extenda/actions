@@ -152,7 +152,6 @@ Upload failures are reported as warnings and never fail the action.
 | `trivy-version`                   | The version of Trivy to use for scanning. Use `latest` for the most recent version or specify a specific version.                         | No       | `v0.69.3`       |
 | `timeout`                         | Maximum time for each Trivy invocation (e.g., `5m0s`, `10m0s`). Note: Trivy is invoked multiple times, so total runtime will be longer.    | No       | `5m0s`          |
 | `notify-slack-on-vulnerabilities` | Whether to send a notification to Slack if vulnerabilities are found. The Slack channel is determined from the service account key.        | No       | `true`          |
-
 | `log-findings`                    | Print the compact findings report to the job log in a collapsed `Trivy findings` group (or a single line if nothing is found). Readable through the job logs API. | No | `true` |
 | `upload-report`                   | Upload the JSON report as the workflow artifact `trivy-report` (7 days retention). Readable through the run artifacts API. An existing `trivy-report` in the same run is replaced, so the last scan wins. | No | `true` |
 

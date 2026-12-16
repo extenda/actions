@@ -74,7 +74,7 @@ inputs:
   upload-report:
     description: >
       Upload the JSON report as the workflow artifact `trivy-report` (7 days retention), so it can be read through
-      the GitHub API. The upload is skipped with a warning if an artifact with that name already exists in the run.
+      the GitHub API. An existing `trivy-report` in the same run is replaced.
     required: false
     default: 'true'
 outputs:
