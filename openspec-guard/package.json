@@ -1,7 +1,7 @@
 {
   "name": "openspec-guard",
   "version": "0.0.1-local",
-  "description": "Keep approved OpenSpec changes approved in an OpenSpec store",
+  "description": "Check that the OpenSpec specs and archive of a store change only through openspec archive",
   "private": true,
   "main": "dist/index.cjs",
   "type": "module",

@@ -23,7 +23,7 @@ The store is read through the GitHub API, there is no checkout of it.
 The tree of the store is read once, then every `tasks.md` below `openspec/changes/`, archived changes included, is read in GraphQL batches of up to 100 files.
 A truncated tree, a truncated blob, an API error or a rate limit fails the check; it never passes.
 
-The group heading rules, and the key pattern, are shared with [openspec-guard](../openspec-guard#readme), which checks them when a change is proposed in the store.
+The group heading rules, and the key pattern, are shared with [openspec-guard](../openspec-guard#readme), which checks the key uniqueness in the store.
 
 ## Usage
 
