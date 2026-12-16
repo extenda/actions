@@ -1,43 +1,48 @@
 # openspec-guard
 
-Keeps an approved OpenSpec change approved in an OpenSpec store.
+Keeps the living specs of an OpenSpec store honest.
 Run it on every pull request of the store.
 
-Once a change is on the base branch, its proposal PR has merged and the change is approved.
-From then on:
+The spec pull request stays open while a change is implemented, so a change may be proposed, edited, ticked and archived in one pull request.
+The action therefore does not freeze an approved change; approval is a review matter.
+It checks only what nothing else can: that `openspec/specs/` and `openspec/changes/archive/` change nowhere but through `openspec archive`.
 
-  * The proposal, the design and the spec deltas of the change are frozen.
-  * `tasks.md` of the change may only get boxes ticked, `[ ]` to `[x]`.
-    Tasks are counted as OpenSpec 2.0.0 counts them: a `-`, `*` or `+` bullet or a numbered item (`1.` or `1)`), then `[ ]`, `[x]` or `[]`.
-  * `openspec/specs/` and `openspec/changes/archive/` change only on a `chore/archive-<change>` branch, and only for that change.
-    `openspec/config.yaml` is free.
-  * An archive PR must equal what `openspec archive <change>` produces on the base branch, apart from ticks in the archived `tasks.md`.
-    The action runs the OpenSpec CLI on the base to find out.
-    Every archived task must be ticked.
-    The check fails, and lists the files, when the archive writes files that `.gitignore` would hide.
-    Exactly one new `archive/<date>-<change>` folder must come out on each side; folders that the base already has are ignored.
-  * Everything below `openspec/` and `.openspec-store/` must be regular files, no symlinks or submodules.
+- **Archive by content.**
+  `openspec/specs/` and `openspec/changes/archive/` of the pull request must equal what `openspec archive` produces.
+  The branch name does not matter.
+  The action takes every `openspec/changes/archive/<date>-<change>` folder that the pull request adds, puts it back as `openspec/changes/<change>` in a worktree of the merge base, runs `openspec archive <change> --yes` and then `openspec validate --specs`.
+  The resulting `openspec/specs/` and `openspec/changes/archive/` must be identical to those at the head of the pull request, apart from the archive date in a folder name.
+  This holds for the archive of a change that is on the base (a `chore/archive-<change>` pull request) and for a pull request that adds a change and archives it.
+  A change that is archived must not also stay open.
+  Any edit of the specs or the archive that no archived folder explains fails, and lists the files.
+  The check also fails when the archive writes files that `.gitignore` would hide, and when `openspec archive` or `openspec validate` fails.
+  Exactly one new `archive/<date>-<change>` folder must come out of each replayed archive; folders that the base already has are ignored.
+  The name of an archived change must be kebab-case, and the replay copies each folder by its literal path.
+  The folders are replayed in folder-name order, so archives made on one day must be named in the order they were made; a different order fails with a diff.
+- **Archived tasks are ticked.**
+  An archived change must have a `tasks.md`, and every task in it is `[x]` or `[X]`; `[ ]`, `[]`, `[~]` and `[-]` fail.
+  Tasks are counted as OpenSpec 2.0.0 counts them: a `-`, `*` or `+` bullet or a numbered item (`1.` or `1)`), then a box.
+- **Regular files only.**
+  Everything below `openspec/` and `.openspec-store/` must be a regular file, no symlinks or submodules.
+- **Jira keys.**
+  For every `tasks.md` that the pull request adds or edits, including archived ones, a Jira key names one group.
+  A key fails when it is also the key of a group in another `tasks.md` at the head, open or archived, or when it is the key of two groups of its own file.
+  Keys are compared case-insensitively.
+  Group headings are `## <n>. <repo>: <title> (<KEY>)`; other headings, `(TBD)` and non-Jira keys are not checked.
+- **Spec names.**
+  For every change that the pull request touches or archives, a capability folder under `specs/` starts with a service of the clan, or with the clan prefix.
+  The store id is never a prefix of its own, whatever the clan prefix is: only a service of the clan that starts with it, such as `hiiconnect-router`, admits a name.
+  A bare service name is not a capability name.
+  The clan services are read from the **base** branch, never from the pull request, which could widen the list.
+  For a change that is already on the base, only the capability folders that the pull request adds are checked.
+  The list is only loaded when there are spec folders to check.
 
-A change that is not on the base branch yet is checked when it is proposed:
-
-  * `tasks.md` groups are `## <n>. <repo>: <title> (<KEY>)`, numbered from 1.
-    `<repo>` is a bare GitHub repo name, `^[A-Za-z0-9_][A-Za-z0-9._-]*$`.
-    Only its shape is checked, PRs are linked to groups by the Jira key.
-  * `<KEY>` is a Jira key.
-    `(TBD)` is accepted only while the pull request is a draft.
-    The draft state is read live from the API, since the event payload is replayed unchanged by a workflow re-run.
-  * A key names one group.
-    A proposal fails when a key is already the key of a group in another change of the base, open or archived, or when it is the key of two groups of its own `tasks.md`.
-  * A group has at most 6 tasks, and a task outside a group is an error.
-  * A capability folder under `specs/` starts with a service of the clan, or with the clan prefix.
-    The store id is never a prefix of its own, whatever the clan prefix is: only a service of the clan that starts with it, such as `hiiconnect-router`, admits a name.
-    A bare service name is not a capability name.
-    The clan services are read from the **base** branch, never from the pull request, which could widen the list.
-    The list is only loaded when the change has spec folders.
+The proposal, design, spec deltas and `tasks.md` of a change are not checked for edits, and neither are group headings, task counts or draft state.
+Reviewers and the approval flow own those.
 
 The action exits with an error, and never passes silently, when it cannot run: an unresolvable base ref, a shallow clone or a git error.
 
-The spec first check of the service repositories, [openspec-spec-first](../openspec-spec-first#readme), shares the heading and key parsing with this action.
+The spec first check of the service repositories, [openspec-spec-first](../openspec-spec-first#readme), shares the group heading parsing with this action.
 
 ## Usage
 
@@ -45,17 +50,15 @@ See [action.yml](action.yml).
 
 The action runs from the git toplevel, so a checkout `path:` works.
 The checkout needs the history to compare with the base: `fetch-depth: 0`.
-The job needs `pull-requests: read` to read the draft state.
 
 ```yaml
 name: openspec-guard
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
   openspec-guard:
@@ -75,33 +78,27 @@ Pin a release tag, not `@v0`.
 A release tag makes every change of the gate a reviewed change in the store, and a shadow run compares a fixed version.
 Replace `v0.x.y` with the latest release.
 
-`ready_for_review` re-runs the check when a draft pull request is made ready, so `(TBD)` is caught.
-
 ### Store and clan settings
 
 Nothing about a clan is hard-coded.
 
-| Input              | Default                       | Description                                                            |
-|--------------------|-------------------------------|------------------------------------------------------------------------|
-| `clan-prefix`      | none                          | A spec name prefix besides the services, e.g. `cardpayment-`.          |
-| `store-id`         | `id:` of `.openspec-store/store.yaml` on the base | The store id. A spec name never starts with it.    |
-| `services-file`    | `.agent/discovered.md`        | The file on the base that lists the services of the clan.             |
-| `services-heading` | `Other services in this clan` | The services are the `- name` bullets under the `### ` heading that contains this text. |
-| `max-tasks`        | `6`                           | The most tasks one group may have.                                     |
+| Input              | Default                                           | Description                                                                             |
+| ------------------ | ------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `clan-prefix`      | none                                              | A spec name prefix besides the services, e.g. `cardpayment-`.                           |
+| `store-id`         | `id:` of `.openspec-store/store.yaml` on the base | The store id. A spec name never starts with it.                                         |
+| `services-file`    | `.agent/discovered.md`                            | The file on the base that lists the services of the clan.                               |
+| `services-heading` | `Other services in this clan`                     | The services are the `- name` bullets under the `### ` heading that contains this text. |
 
 ### Other inputs
 
-| Input             | Default                          | Description                                                      |
-|-------------------|----------------------------------|------------------------------------------------------------------|
-| `base-ref`        | `origin/<pull request base>`     | The ref to compare with.                                         |
-| `head-ref`        | head branch of the pull request  | Only `chore/archive-<change>` branches may archive a change.    |
-| `github-token`    | `${{ github.token }}`            | Reads the live draft state of the pull request.                 |
-| `draft`           | live state from the API          | `true` lets groups say `(TBD)`.                                  |
-| `openspec-command`| the pinned CLI, see below        | The OpenSpec command to run on archive branches.                |
+| Input              | Default                      | Description                                                          |
+| ------------------ | ---------------------------- | -------------------------------------------------------------------- |
+| `base-ref`         | `origin/<pull request base>` | The ref to compare with.                                             |
+| `openspec-command` | the pinned CLI, see below    | The OpenSpec command to run when the pull request archives a change. |
 
 ### The OpenSpec CLI
 
-Only archive branches need the OpenSpec CLI.
+Only a pull request that archives a change needs the OpenSpec CLI; it is installed on demand.
 It is pinned to `@fission-ai/openspec@2.0.0`, with all transitive dependencies locked in [openspec-cli/package-lock.json](openspec-cli/package-lock.json).
 The action installs it with `npm ci --ignore-scripts` from that folder, which fails when `package.json` and the lock disagree and skips install scripts.
 It runs with the Node of the action, which satisfies OpenSpec's `>=22.12` requirement.
@@ -115,5 +112,5 @@ That does not lock the transitive dependencies.
 
 ### Moving from a copy of the script
 
-A store that ran `scripts/openspec-guard.sh --ci` replaces the checkout, the Node setup, the CLI install and the draft step of its workflow with the one `uses:` step above.
+A store that ran `scripts/openspec-guard.sh --ci` replaces the checkout, the Node setup and the CLI install of its workflow with the one `uses:` step above.
 The hook part of that script, the PreToolUse hook for Claude Code, is not part of this action.
