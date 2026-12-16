@@ -7,9 +7,6 @@ const BULLET = String.raw`^\s*(?:[-*+]|\d+[.)])\s*`;
 const TASK_RE = new RegExp(
   String.raw`${BULLET}(?:\[\s*(?:[^\]\s]\s*)?\](?:[^(\[]|$)|\[\s+\])`,
 );
-const UNTICKED_RE = new RegExp(
-  String.raw`${BULLET}(?:\[\s*\](?:[^(\[]|$)|\[\s+\])`,
-);
 // A ticked task: [x] or [X], whatever else the box holds is not done (OpenSpec counts only x/X as done).
 const DONE_RE = new RegExp(String.raw`${BULLET}\[\s*[xX]\s*\]`);
 // `## <n>. <repo>: <title> (<KEY>)`; <repo> is a bare GitHub repo name, only its shape is checked.
@@ -17,7 +14,6 @@ const GROUP_HEADING_RE = /^## \d+\. \w[\w.-]*: .+ \([A-Za-z0-9-]+\)\s*$/;
 
 const isGroupHeading = (line) => GROUP_HEADING_RE.test(line);
 const isTask = (line) => TASK_RE.test(line);
-const isUnticked = (line) => UNTICKED_RE.test(line);
 
 // The lines of a text the way awk reads them: a final newline does not start another line.
 const linesOf = (text) => {
@@ -27,8 +23,6 @@ const linesOf = (text) => {
   }
   return lines;
 };
-
-const hasUnticked = (text) => linesOf(text).some(isUnticked);
 
 // True when a task has any box but [x] or [X], e.g. [ ], [~] or [-].
 const hasUndone = (text) =>
@@ -66,11 +60,9 @@ const keyFromTitle = (title) => {
 
 export {
   hasUndone,
-  hasUnticked,
   headingKey,
   headingRepo,
   isGroupHeading,
   isTask,
-  isUnticked,
   keyFromTitle,
 };

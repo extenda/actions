@@ -27645,9 +27645,6 @@ var BULLET = String.raw`^\s*(?:[-*+]|\d+[.)])\s*`;
 var TASK_RE = new RegExp(
   String.raw`${BULLET}(?:\[\s*(?:[^\]\s]\s*)?\](?:[^(\[]|$)|\[\s+\])`
 );
-var UNTICKED_RE = new RegExp(
-  String.raw`${BULLET}(?:\[\s*\](?:[^(\[]|$)|\[\s+\])`
-);
 var DONE_RE = new RegExp(String.raw`${BULLET}\[\s*[xX]\s*\]`);
 var GROUP_HEADING_RE = /^## \d+\. \w[\w.-]*: .+ \([A-Za-z0-9-]+\)\s*$/;
 var isGroupHeading = /* @__PURE__ */ __name((line) => GROUP_HEADING_RE.test(line), "isGroupHeading");
@@ -27675,6 +27672,7 @@ var ARCHIVE_NAME_RE = new RegExp(`^${ARCHIVE_DATE}-(.+)$`);
 var JIRA_KEY_RE = /^[A-Z][A-Z0-9]*-\d+$/;
 var KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 var MAX_BUFFER = 256 * 1024 * 1024;
+var byCodeUnit = /* @__PURE__ */ __name((a, b2) => a < b2 ? -1 : 1, "byCodeUnit");
 var GuardError = class extends Error {
   static {
     __name(this, "GuardError");
@@ -27798,10 +27796,13 @@ Base");
     return line ? line.slice("id:".length).trim() : "";
   }, "resolveStoreId");
   const checkSpecNames = /* @__PURE__ */ __name((dir, only = () => true) => {
-    const list = loadServices();
-    const id = resolveStoreId();
     const names = import_node_fs.default.readdirSync(import_node_path2.default.join(cwd, dir), { withFileTypes: true }).
     filter((e) => e.isDirectory() && only(e.name)).map((e) => e.name).sort((a, b2) => a.localeCompare(b2));
+    if (names.length === 0) {
+      return;
+    }
+    const list = loadServices();
+    const id = resolveStoreId();
     const servicePrefixes = list.filter((s) => s !== id).map((s) => `${s}-`);
     const startsWith = /* @__PURE__ */ __name((name, prefixes) => prefixes.some((x2) => name.startsWith(x2) && name.length >
     x2.length), "startsWith");
@@ -27830,7 +27831,7 @@ Base");
       out = git([
         "grep",
         "-z",
-        "-I",
+        "-a",
         "-e",
         "^## ",
         "HEAD",
@@ -27871,7 +27872,7 @@ Base");
         continue;
       }
       seen.add(key);
-      const files = [...byKey.get(key)].sort();
+      const files = [...byKey.get(key)].sort(byCodeUnit);
       if (byFile.get(tasksFile).filter((k) => k === key).length > 1) {
         fail(
           tasksFile,
@@ -27911,7 +27912,7 @@ Base");
         changes.add(p2.slice("openspec/changes/".length).split("/")[0]);
       }
     }
-    for (const tasksFile of [...tasksFiles].sort()) {
+    for (const tasksFile of [...tasksFiles].sort(byCodeUnit)) {
       checkKeys(tasksFile);
     }
     for (const change of [...changes].sort((x2, y) => x2.localeCompare(y))) {

@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 
 import {
   hasUndone,
-  hasUnticked,
   headingKey,
   isTask,
   keyFromTitle,
@@ -40,16 +39,10 @@ describe('task pattern (OpenSpec 2.0.0 task-progress)', () => {
     expect(hasUndone('- [~] a\n')).toBe(true);
     expect(hasUndone('- [-] a\n')).toBe(true);
     expect(hasUndone('- [ ] a\n')).toBe(true);
+    expect(hasUndone('- [] a\n')).toBe(true);
+    expect(hasUndone('- [  ] a\n')).toBe(true);
+    expect(hasUndone('- [ ](x)\n')).toBe(true);
     expect(hasUndone('- [x] a\n- [X] b\ntext\n')).toBe(false);
-  });
-
-  test('unticked boxes', () => {
-    expect(hasUnticked('- [ ] a\n')).toBe(true);
-    expect(hasUnticked('- [] a\n')).toBe(true);
-    expect(hasUnticked('- [  ] a\n')).toBe(true);
-    expect(hasUnticked('- [ ](x)\n')).toBe(true);
-    expect(hasUnticked('- [x] a\n- [X] b\n')).toBe(false);
-    expect(hasUnticked('text\n')).toBe(false);
   });
 });
 

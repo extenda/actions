@@ -324,6 +324,19 @@ describe('openspec-guard: more cases', () => {
     expect(() => guard()).toThrow(/No \.agent\/discovered\.md on main/);
   });
 
+  test('editing a spec of a change on the base needs no service list', () => {
+    newRepo();
+    write('openspec/changes/hicc-1-old/specs/anything/spec.md', 'x\n');
+    git(repo, 'rm', '-q', '.agent/discovered.md');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'base spec, no list');
+    git(repo, 'branch', '-f', 'main');
+    write('openspec/changes/hicc-1-old/specs/anything/spec.md', 'y\n');
+    commit();
+    const r = guard();
+    expect(ok(r), show(r)).toBe(true);
+  });
+
   test('an empty service list cannot pass', () => {
     newRepo();
     write('.agent/discovered.md', '### Other services in this clan\n\n');
@@ -399,6 +412,25 @@ describe('openspec-guard: group keys across the store', () => {
     const r = guard();
     expect(ok(r)).toBe(false);
     expect(show(r)).toContain('more than one group of this tasks.md');
+  });
+
+  test('a duplicate key is caught when tasks.md holds a NUL byte', () => {
+    newRepo();
+    write('openspec/changes/hicc-9-new/tasks.md', `${proposal('HICC-2')}\0\n`);
+    commit();
+    const r = guard();
+    expect(ok(r)).toBe(false);
+    expect(show(r)).toContain('HICC-2');
+  });
+
+  test('a duplicate key is caught when .gitattributes marks tasks.md -diff', () => {
+    newRepo();
+    write('.gitattributes', 'tasks.md -diff\n');
+    write('openspec/changes/hicc-9-new/tasks.md', proposal('HICC-2'));
+    commit();
+    const r = guard();
+    expect(ok(r)).toBe(false);
+    expect(show(r)).toContain('HICC-2');
   });
 
   test('a fresh key passes', () => {

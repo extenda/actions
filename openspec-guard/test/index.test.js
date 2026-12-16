@@ -50,6 +50,22 @@ describe('openspec-guard action', () => {
     expect(core.setFailed).not.toHaveBeenCalled();
   });
 
+  test('passes without npm, and installing the OpenSpec CLI then throws', async () => {
+    inputs({});
+    io.which.mockImplementation(async (tool) =>
+      tool === 'npm' ? '' : `/usr/bin/${tool}`,
+    );
+    await action();
+    expect(core.setFailed).not.toHaveBeenCalled();
+    const { openspecCommand } = runGuard.mock.calls[0][0];
+    expect(() => openspecCommand()).toThrow(/npm is required/);
+    expect(execFileSync).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining(['ci']),
+      expect.anything(),
+    );
+  });
+
   test('runs from the git toplevel, also with a checkout path', async () => {
     inputs({});
     await action();

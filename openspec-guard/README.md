@@ -48,6 +48,9 @@ The spec first check of the service repositories, [openspec-spec-first](../opens
 
 See [action.yml](action.yml).
 
+The action needs the default `pull_request` checkout, the merge commit, where `HEAD` includes the base.
+Do not check out `ref: <head sha>`: the Jira keys are read at `HEAD`, so keys that the base gained after the branch was cut would be missed.
+
 The action runs from the git toplevel, so a checkout `path:` works.
 The checkout needs the history to compare with the base: `fetch-depth: 0`.
 

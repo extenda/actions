@@ -12,6 +12,8 @@ const ARCHIVE_NAME_RE = new RegExp(`^${ARCHIVE_DATE}-(.+)$`);
 const JIRA_KEY_RE = /^[A-Z][A-Z0-9]*-\d+$/;
 const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_BUFFER = 256 * 1024 * 1024;
+// Code-unit order, the default of sort(); the elements are unique.
+const byCodeUnit = (a, b) => (a < b ? -1 : 1);
 
 class GuardError extends Error {}
 
@@ -177,13 +179,16 @@ const runGuard = ({
   // Capability folders of an unapproved change start with a service of the clan or the clan prefix; the store
   // id is not a prefix of its own (hiiconnect-router is a service, hiiconnect-refunds is not).
   const checkSpecNames = (dir, only = () => true) => {
-    const list = loadServices();
-    const id = resolveStoreId();
     const names = fs
       .readdirSync(path.join(cwd, dir), { withFileTypes: true })
       .filter((e) => e.isDirectory() && only(e.name))
       .map((e) => e.name)
       .sort((a, b) => a.localeCompare(b));
+    if (names.length === 0) {
+      return;
+    }
+    const list = loadServices();
+    const id = resolveStoreId();
     const servicePrefixes = list.filter((s) => s !== id).map((s) => `${s}-`);
     const startsWith = (name, prefixes) =>
       prefixes.some((x) => name.startsWith(x) && name.length > x.length);
@@ -220,7 +225,7 @@ const runGuard = ({
       out = git([
         'grep',
         '-z',
-        '-I',
+        '-a',
         '-e',
         '^## ',
         'HEAD',
@@ -265,7 +270,7 @@ const runGuard = ({
         continue;
       }
       seen.add(key);
-      const files = [...byKey.get(key)].sort();
+      const files = [...byKey.get(key)].sort(byCodeUnit);
       if (byFile.get(tasksFile).filter((k) => k === key).length > 1) {
         fail(
           tasksFile,
@@ -320,7 +325,7 @@ const runGuard = ({
         changes.add(p.slice('openspec/changes/'.length).split('/')[0]);
       }
     }
-    for (const tasksFile of [...tasksFiles].sort()) {
+    for (const tasksFile of [...tasksFiles].sort(byCodeUnit)) {
       checkKeys(tasksFile);
     }
     for (const change of [...changes].sort((x, y) => x.localeCompare(y))) {
