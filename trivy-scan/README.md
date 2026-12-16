@@ -140,20 +140,20 @@ Upload failures are reported as warnings and never fail the action.
 
 ## Inputs
 
-| Input                             | Description                                                                                                                                | Required | Default         |
-|:----------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------|:---------|:----------------|
-| `image`                           | The Docker image to scan. Can be a tag or digest (e.g., `eu.gcr.io/extenda/my-image:latest` or `eu.gcr.io/extenda/my-image@sha256:...`). | Yes      |                 |
-| `service-account-key`             | The GCP service account key for accessing the image repository, uploading SBOMs to Artifact Registry, and sending Slack notifications.     | Yes      |                 |
-| `upload-sbom`                     | Whether to upload the generated SBOM files to Google Artifact Registry. Recommended for production images to maintain CRA compliance.      | No       | `false`         |
-| `fail-on-vulnerabilities`         | Set to `true` to fail the action if vulnerabilities are found. If `false`, vulnerabilities are reported but the action succeeds.           | No       | `false`         |
-| `cvss-score-threshold`            | CVSS score threshold used when `fail-on-vulnerabilities` is `true`. The action fails only if a vulnerability score is greater than or equal to this value. | No | `9.5` |
-| `severity`                        | Comma-separated severity levels to include in the report: `UNKNOWN`, `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`. Example: `HIGH,CRITICAL`.        | No       | `HIGH,CRITICAL` |
-| `ignore-unfixed`                  | Whether to ignore vulnerabilities that do not have a fix available yet.                                                                    | No       | `true`          |
-| `trivy-version`                   | The version of Trivy to use for scanning. Use `latest` for the most recent version or specify a specific version.                         | No       | `v0.69.3`       |
-| `timeout`                         | Maximum time for each Trivy invocation (e.g., `5m0s`, `10m0s`). Note: Trivy is invoked multiple times, so total runtime will be longer.    | No       | `5m0s`          |
-| `notify-slack-on-vulnerabilities` | Whether to send a notification to Slack if vulnerabilities are found. The Slack channel is determined from the service account key.        | No       | `true`          |
-| `log-findings`                    | Print the compact findings report to the job log in a collapsed `Trivy findings` group (or a single line if nothing is found). Readable through the job logs API. | No | `true` |
-| `upload-report`                   | Upload the JSON report as the workflow artifact `trivy-report` (7 days retention). Readable through the run artifacts API. An existing `trivy-report` in the same run is replaced, so the last scan wins. | No | `true` |
+| Input                             | Description                                                                                                                                                                                               | Required | Default         |
+|:----------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------|:----------------|
+| `image`                           | The Docker image to scan. Can be a tag or digest (e.g., `eu.gcr.io/extenda/my-image:latest` or `eu.gcr.io/extenda/my-image@sha256:...`).                                                                  | Yes      |                 |
+| `service-account-key`             | The GCP service account key for accessing the image repository, uploading SBOMs to Artifact Registry, and sending Slack notifications.                                                                    | Yes      |                 |
+| `upload-sbom`                     | Whether to upload the generated SBOM files to Google Artifact Registry. Recommended for production images to maintain CRA compliance.                                                                     | No       | `false`         |
+| `fail-on-vulnerabilities`         | Set to `true` to fail the action if vulnerabilities are found. If `false`, vulnerabilities are reported but the action succeeds.                                                                          | No       | `false`         |
+| `cvss-score-threshold`            | CVSS score threshold used when `fail-on-vulnerabilities` is `true`. The action fails only if a vulnerability score is greater than or equal to this value.                                                | No       | `9.5`           |
+| `severity`                        | Comma-separated severity levels to include in the report: `UNKNOWN`, `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`. Example: `HIGH,CRITICAL`.                                                                       | No       | `HIGH,CRITICAL` |
+| `ignore-unfixed`                  | Whether to ignore vulnerabilities that do not have a fix available yet.                                                                                                                                   | No       | `true`          |
+| `trivy-version`                   | The version of Trivy to use for scanning. Use `latest` for the most recent version or specify a specific version.                                                                                         | No       | `v0.69.3`       |
+| `timeout`                         | Maximum time for each Trivy invocation (e.g., `5m0s`, `10m0s`). Note: Trivy is invoked multiple times, so total runtime will be longer.                                                                   | No       | `5m0s`          |
+| `notify-slack-on-vulnerabilities` | Whether to send a notification to Slack if vulnerabilities are found. The Slack channel is determined from the service account key.                                                                       | No       | `true`          |
+| `log-findings`                    | Print the compact findings report to the job log in a collapsed `Trivy findings` group (or a single line if nothing is found). Readable through the job logs API.                                         | No       | `true`          |
+| `upload-report`                   | Upload the JSON report as the workflow artifact `trivy-report` (7 days retention). Readable through the run artifacts API. An existing `trivy-report` in the same run is replaced, so the last scan wins. | No       | `true`          |
 
 ## Outputs
 
