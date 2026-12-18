@@ -103643,11 +103643,15 @@ var processMcps = /* @__PURE__ */ __name(async (registryRoot, changedPaths, dryR
     endGroup();
   }
 }, "processMcps");
+var MAX_ERROR_CHARS = 2e3;
 var summarizeError = /* @__PURE__ */ __name((e) => {
   const lines2 = (e.message ?? String(e)).split("\n").map((l3) => l3.trim());
   const first = lines2.find(Boolean) ?? "unknown error";
-  const error2 = lines2.find((l3) => l3.startsWith("ERROR:"));
-  if (error2) return error2;
+  const errorAt = lines2.findIndex((l3) => l3.startsWith("ERROR:"));
+  if (errorAt !== -1) {
+    const error2 = lines2.slice(errorAt).filter(Boolean).join(" ");
+    return error2.length > MAX_ERROR_CHARS ? `${error2.slice(0, MAX_ERROR_CHARS)}\u2026` : error2;
+  }
   if (!/^The process .* failed with exit code/.test(first)) return first;
   return lines2.find((l3) => l3 && l3 !== first) ?? first;
 }, "summarizeError");
