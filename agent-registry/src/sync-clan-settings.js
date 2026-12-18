@@ -146,6 +146,8 @@ export const buildSettingsJson = (baseline, clanConfig, clanName) => {
   const basePerms = baseline?.permissions?.allow ?? [];
   const clanPerms = clanConfig?.permissions?.allow ?? [];
   const allPerms = [...new Set([...basePerms, ...clanPerms])];
+  // Deny rules come only from the global baseline, so a clan can't add or drop one.
+  const denyPerms = [...new Set(baseline?.permissions?.deny ?? [])];
 
   const preToolUse = [
     ...(baseline?.hooks?.PreToolUse ?? []).map((e) => ({
@@ -170,7 +172,7 @@ export const buildSettingsJson = (baseline, clanConfig, clanName) => {
 
   return {
     ...(baseline?.agent ? { agent: baseline.agent } : {}),
-    permissions: { allow: allPerms },
+    permissions: { allow: allPerms, ...(denyPerms.length ? { deny: denyPerms } : {}) },
     hooks: {
       // Run for events that begin a new session id: startup, clear and fork. Skip resume and
       // compact, which keep the session id: running verify-on-stop.sh --baseline again there

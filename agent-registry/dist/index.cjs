@@ -102959,6 +102959,11 @@ s/<agent>/instructions.md as .claude/agents/<agent>.md, and global/CLAUDE.md, pu
           description: "Allowed tool invocations for all clans.",
           type: "array",
           items: { type: "string" }
+        },
+        deny: {
+          description: "Denied tool invocations for all clans. Clans cannot remove them.",
+          type: "array",
+          items: { type: "string" }
         }
       }
     },
@@ -103265,6 +103270,7 @@ var buildSettingsJson = /* @__PURE__ */ __name((baseline, clanConfig, clanName) 
   const basePerms = baseline?.permissions?.allow ?? [];
   const clanPerms = clanConfig?.permissions?.allow ?? [];
   const allPerms = [.../* @__PURE__ */ new Set([...basePerms, ...clanPerms])];
+  const denyPerms = [...new Set(baseline?.permissions?.deny ?? [])];
   const preToolUse = [
     ...(baseline?.hooks?.PreToolUse ?? []).map((e) => ({
       matcher: e.matcher,
@@ -103285,7 +103291,7 @@ var buildSettingsJson = /* @__PURE__ */ __name((baseline, clanConfig, clanName) 
   ].map((e) => ({ hooks: [hookEntryCmd(e)] }));
   return {
     ...baseline?.agent ? { agent: baseline.agent } : {},
-    permissions: { allow: allPerms },
+    permissions: { allow: allPerms, ...denyPerms.length ? { deny: denyPerms } : {} },
     hooks: {
       // Run for events that begin a new session id: startup, clear and fork. Skip resume and
       // compact, which keep the session id: running verify-on-stop.sh --baseline again there
