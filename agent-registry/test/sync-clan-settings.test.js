@@ -45,6 +45,16 @@ describe('buildSettingsJson', () => {
     expect(result.permissions.allow).toContain('Bash(./gradlew *)');
   });
 
+  test('writes deny rules from the baseline only', () => {
+    const base = { ...baseline, permissions: { allow: ['Bash(ls)'], deny: ['Read(.env)', 'Read(.env)'] } };
+    const clan = { permissions: { allow: [], deny: ['Read(other)'] } };
+    expect(buildSettingsJson(base, clan, 'x').permissions.deny).toEqual(['Read(.env)']);
+  });
+
+  test('omits deny when the baseline has none', () => {
+    expect(buildSettingsJson(baseline, null, 'x').permissions).not.toHaveProperty('deny');
+  });
+
   test('deduplicates permissions', () => {
     const clan = { permissions: { allow: ['Bash(ls)'] } };
     const result = buildSettingsJson(baseline, clan, 'retail');

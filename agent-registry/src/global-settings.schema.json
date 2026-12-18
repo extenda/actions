@@ -30,6 +30,11 @@
           "description": "Allowed tool invocations for all clans.",
           "type": "array",
           "items": { "type": "string" }
+        },
+        "deny": {
+          "description": "Denied tool invocations for all clans. Clans cannot remove them.",
+          "type": "array",
+          "items": { "type": "string" }
         }
       }
     },
