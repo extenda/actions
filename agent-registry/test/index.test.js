@@ -428,6 +428,44 @@ describe('action — change filtering', () => {
       );
     });
 
+    test('keeps the detail lines after the ERROR: line, such as a JSON error body', async () => {
+      twoSkills();
+      registerSkill.mockRejectedValueOnce(
+        new Error(
+          [
+            "The process 'gcloud' failed with exit code 1",
+            '',
+            'ERROR: (gcloud.alpha.agent-registry.skills.revisions.create) {',
+            '  "code": 400,',
+            '  "message": "Invalid skill payload: bad file",',
+            '  "status": "INVALID_ARGUMENT"',
+            '}',
+          ].join('\n'),
+        ),
+      );
+      registerSkill.mockResolvedValueOnce();
+
+      await action();
+
+      expect(core.setFailed).toHaveBeenCalledWith(
+        '1 skill(s) failed: bad (ERROR: (gcloud.alpha.agent-registry.skills.revisions.create) { "code": 400, "message": "Invalid skill payload: bad file", "status": "INVALID_ARGUMENT" })',
+      );
+    });
+
+    test('caps a very long error detail', async () => {
+      twoSkills();
+      registerSkill.mockRejectedValueOnce(
+        new Error(`ERROR: (gcloud.x) {\n${'a'.repeat(5000)}`),
+      );
+      registerSkill.mockResolvedValueOnce();
+
+      await action();
+
+      const message = core.setFailed.mock.calls[0][0];
+      expect(message.length).toBeLessThan(2100);
+      expect(message).toContain('…');
+    });
+
     test('falls back to the first non-wrapper line when there is no ERROR: line', async () => {
       twoSkills();
       registerSkill.mockRejectedValueOnce(

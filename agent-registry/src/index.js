@@ -137,13 +137,22 @@ const processMcps = async (registryRoot, changedPaths, dryRun) => {
   }
 };
 
+// A registry error can carry its reason in the lines after the ERROR: line (a JSON body), so keep those too.
+const MAX_ERROR_CHARS = 2000;
+
 // execGcloud errors start with "The process 'gcloud' failed with exit code N", which says nothing about the cause.
 const summarizeError = (e) => {
   const lines = (e.message ?? String(e)).split('\n').map((l) => l.trim());
   const first = lines.find(Boolean) ?? 'unknown error';
-  // gcloud may print warnings (e.g. a Python FutureWarning) before the real error, so prefer an ERROR: line.
-  const error = lines.find((l) => l.startsWith('ERROR:'));
-  if (error) return error;
+  // gcloud may print warnings (e.g. a Python FutureWarning) before the real error, so start at the ERROR: line.
+  // It may be followed by detail lines, e.g. 'ERROR: (...) {' and then the registry's JSON error body.
+  const errorAt = lines.findIndex((l) => l.startsWith('ERROR:'));
+  if (errorAt !== -1) {
+    const error = lines.slice(errorAt).filter(Boolean).join(' ');
+    return error.length > MAX_ERROR_CHARS
+      ? `${error.slice(0, MAX_ERROR_CHARS)}…`
+      : error;
+  }
   if (!/^The process .* failed with exit code/.test(first)) return first;
   return lines.find((l) => l && l !== first) ?? first;
 };
