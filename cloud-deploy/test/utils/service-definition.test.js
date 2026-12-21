@@ -1623,4 +1623,89 @@ ${common}`;
       },
     );
   });
+
+  test('It can parse a valid cloudrun-job', () => {
+    mockFs({
+      'cloud-deploy.yaml': `
+cloudrun-job:
+  job: my-job
+  cpu: 1
+  memory: 512Mi
+  schedule:
+    cron: "0 6 * * *"
+    time-zone: Europe/Stockholm
+labels:
+  component: jest
+  product: my-product
+`,
+    });
+
+    expect(loadServiceDefinition('cloud-deploy.yaml')).toMatchObject({
+      'cloudrun-job': { job: 'my-job', schedule: { cron: '0 6 * * *' } },
+    });
+  });
+
+  test('It rejects unsupported settings in a cloudrun-job', () => {
+    mockFs({
+      'cloud-deploy.yaml': `
+cloudrun-job:
+  job: my-job
+  cpu: 1
+  memory: 512Mi
+  traffic:
+    static-egress-ip: false
+labels:
+  component: jest
+  product: my-product
+security: none
+`,
+    });
+
+    expect(() => loadServiceDefinition('cloud-deploy.yaml')).toThrow(
+      /traffic is not supported for cloudrun-job[\s\S]*security is not supported for cloudrun-job/,
+    );
+  });
+
+  test('It names a missing field and an invalid cron in a cloudrun-job', () => {
+    mockFs({
+      'cloud-deploy.yaml': `
+cloudrun-job:
+  job: my-job
+  memory: 512Mi
+  schedule:
+    cron: "* * *"
+labels:
+  component: jest
+  product: my-product
+`,
+    });
+
+    expect(() => loadServiceDefinition('cloud-deploy.yaml')).toThrow(
+      /cloudrun-job\.cpu is required[\s\S]*cloudrun-job\.schedule\.cron/,
+    );
+  });
+
+  test('It still requires security and environments for a cloud-run service', () => {
+    mockFs({
+      'cloud-deploy.yaml': `
+cloud-run:
+  service: my-service
+  resources:
+    cpu: 1
+    memory: 512Mi
+  protocol: http
+  scaling:
+    concurrency: 80
+  traffic:
+    static-egress-ip: false
+labels:
+  component: jest
+  product: my-product
+`,
+    });
+
+    expect(() => loadServiceDefinition('cloud-deploy.yaml')).toThrow(
+      /not valid/,
+    );
+  });
 });

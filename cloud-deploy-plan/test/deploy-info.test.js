@@ -217,3 +217,35 @@ test('Canary is not detected for Kubernetes', async () => {
   );
   expect(info.canary.enabled).toEqual(false);
 });
+
+test('Get deploy info for a cloudrun-job without calling the platform API', async () => {
+  const scope = nock('https://platform-api.retailsvc.com')
+    .post('/info/deploy')
+    .reply(200, {});
+
+  const deployInfo = await getDeployInfo(
+    {
+      'cloudrun-job': {
+        job: 'my-job',
+        cpu: 1,
+        memory: '512Mi',
+        env: { A: '1' },
+        schedule: { cron: '0 6 * * *' },
+      },
+      labels: { component: 'c', product: 'p' },
+    },
+    'clan-prod-1234',
+    token,
+  );
+
+  expect(scope.isDone()).toBe(false);
+  expect(deployInfo).toMatchObject({
+    kind: 'cloudrun-job',
+    serviceName: 'my-job',
+    envVariables: 1,
+    serviceAccount: 'my-job@clan-prod-1234.iam.gserviceaccount.com',
+    schedule: { cron: '0 6 * * *', timeZone: 'UTC' },
+  });
+  expect(deployInfo.canary).toBeUndefined();
+  expect(deployInfo.serveTraffic).toBeUndefined();
+});

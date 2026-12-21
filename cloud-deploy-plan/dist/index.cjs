@@ -47645,7 +47645,7 @@ var require_validator = __commonJS({
     Validator.prototype.getSchema = /* @__PURE__ */ __name(function getSchema(urn) {
       return this.schemas[urn];
     }, "getSchema");
-    Validator.prototype.validate = /* @__PURE__ */ __name(function validate4(instance, schema, options, ctx) {
+    Validator.prototype.validate = /* @__PURE__ */ __name(function validate5(instance, schema, options, ctx) {
       if (typeof schema !== "boolean" && typeof schema !== "object" || schema === null) {
         throw new SchemaError("Expected `schema` to be an object or boolean");
       }
@@ -160844,8 +160844,11 @@ var identity_token_default = getToken;
 
 // cloud-deploy/src/utils/service-definition.js
 var import_node_fs7 = __toESM(require("node:fs"), 1);
-var import_jsonschema = __toESM(require_lib(), 1);
+var import_jsonschema2 = __toESM(require_lib(), 1);
 var import_yaml = __toESM(require_dist7(), 1);
+
+// cloud-deploy/src/cloudrun-job/validate.js
+var import_jsonschema = __toESM(require_lib(), 1);
 
 // cloud-deploy/src/utils/cloud-deploy.schema.json
 var cloud_deploy_schema_default = {
@@ -160866,17 +160869,11 @@ var cloud_deploy_schema_default = {
       $ref: "#/definitions/Environments"
     }
   },
-  required: [
-    "security",
-    "labels",
-    "environments"
-  ],
+  required: ["labels"],
   oneOf: [
     {
       title: "CloudRun",
-      required: [
-        "cloud-run"
-      ],
+      required: ["cloud-run", "security", "environments"],
       properties: {
         "cloud-run": {
           $ref: "#/definitions/CloudRun"
@@ -160885,28 +160882,127 @@ var cloud_deploy_schema_default = {
     },
     {
       title: "Kubernetes",
-      required: [
-        "kubernetes"
-      ],
+      required: ["kubernetes", "security", "environments"],
       properties: {
         kubernetes: {
           $ref: "#/definitions/Kubernetes"
         }
       }
+    },
+    {
+      title: "CloudRunJob",
+      required: ["cloudrun-job"],
+      properties: {
+        "cloudrun-job": {
+          $ref: "#/definitions/CloudRunJob"
+        }
+      }
     }
   ],
   definitions: {
+    CloudRunJob: {
+      title: "CloudRunJob",
+      description: "Managed Cloud Run job. Jobs have no HTTP traffic, domains or load balancer and are internal only. Th\
+e job runs as the service account <job>@<project>.iam.gserviceaccount.com.",
+      type: "object",
+      required: ["job", "cpu", "memory"],
+      properties: {
+        job: {
+          description: "Job name",
+          type: "string",
+          pattern: "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$"
+        },
+        cpu: {
+          description: "Number of CPU cores per task",
+          type: "number",
+          minimum: 0.25,
+          maximum: 8
+        },
+        memory: {
+          description: "Amount of memory per task",
+          type: "string",
+          pattern: "^[0-9]+(M|G)i$"
+        },
+        timeout: {
+          description: "Task timeout in seconds",
+          type: "integer",
+          minimum: 1,
+          maximum: 86400,
+          default: 600
+        },
+        "max-retries": {
+          description: "Maximum number of retries per failed task",
+          type: "integer",
+          minimum: 0,
+          maximum: 10,
+          default: 3
+        },
+        parallelism: {
+          description: "Number of tasks that may run in parallel",
+          type: "integer",
+          minimum: 1,
+          maximum: 1e3
+        },
+        tasks: {
+          description: "Number of tasks to run per execution",
+          type: "integer",
+          minimum: 1,
+          maximum: 1e4,
+          default: 1
+        },
+        env: {
+          title: "EnvVars",
+          description: "Environment variables. Use sm://*/secret-name to read a value from Secret Manager in the deployi\
+ng project.",
+          type: "object",
+          patternProperties: {
+            "^[A-Z0-9_]+$": {
+              title: "EnvVar",
+              type: "string"
+            }
+          },
+          additionalProperties: false
+        },
+        secrets: {
+          title: "Secrets",
+          description: "Secrets exposed as environment variables. Maps an environment variable name to a secret name in \
+the deploying project.",
+          type: "object",
+          patternProperties: {
+            "^[A-Z0-9_]+$": {
+              title: "SecretName",
+              type: "string"
+            }
+          },
+          additionalProperties: false
+        },
+        schedule: {
+          title: "JobSchedule",
+          description: "Trigger the job from Cloud Scheduler. Without a schedule the job is only triggered manually.",
+          type: "object",
+          required: ["cron"],
+          properties: {
+            cron: {
+              description: "Unix cron expression with five fields, e.g. '0 6 * * *'",
+              type: "string",
+              pattern: "^\\S+(\\s+\\S+){4}$"
+            },
+            "time-zone": {
+              description: "IANA time zone, e.g. Europe/Stockholm",
+              type: "string",
+              default: "UTC"
+            }
+          },
+          additionalProperties: false
+        }
+      },
+      additionalProperties: false
+    },
     CloudRun: {
       title: "CloudRun",
       description: "Managed Cloud Run service",
       type: "object",
-      required: [
-        "service",
-        "resources",
-        "protocol",
-        "scaling",
-        "traffic"
-      ],
+      required: ["service", "resources", "protocol", "scaling", "traffic"],
       properties: {
         service: {
           $ref: "#/definitions/ServiceName"
@@ -160924,9 +161020,7 @@ var cloud_deploy_schema_default = {
           title: "ScalingCloudRun",
           description: "Scaling settings for Cloud Run",
           type: "object",
-          required: [
-            "concurrency"
-          ],
+          required: ["concurrency"],
           properties: {
             concurrency: {
               description: "Concurrent number of requests that an instance can handle.",
@@ -160947,9 +161041,7 @@ var cloud_deploy_schema_default = {
           title: "TrafficCloudRun",
           description: "Traffic settings for Cloud Run",
           type: "object",
-          required: [
-            "static-egress-ip"
-          ],
+          required: ["static-egress-ip"],
           properties: {
             "serve-traffic": {
               description: "Deploy revision with or without traffic",
@@ -161057,13 +161149,7 @@ disabled.",
       title: "Kubernetes",
       description: "A kubernetes service",
       type: "object",
-      required: [
-        "service",
-        "type",
-        "resources",
-        "protocol",
-        "scaling"
-      ],
+      required: ["service", "type", "resources", "protocol", "scaling"],
       properties: {
         service: {
           $ref: "#/definitions/ServiceName"
@@ -161071,10 +161157,7 @@ disabled.",
         type: {
           description: "The type of service",
           type: "string",
-          enum: [
-            "Deployment",
-            "StatefulSet"
-          ]
+          enum: ["Deployment", "StatefulSet"]
         },
         resources: {
           allOf: [
@@ -161179,19 +161262,12 @@ lies. Max 7Gi to leave room for up to 3 sidecars (security, collector, evaluatio
             title: "Volume",
             description: "A volume mount",
             type: "object",
-            required: [
-              "size",
-              "mount-path"
-            ],
+            required: ["size", "mount-path"],
             properties: {
               "disk-type": {
                 description: "The disk type",
                 type: "string",
-                enum: [
-                  "hdd",
-                  "ssd-balanced",
-                  "ssd"
-                ],
+                enum: ["hdd", "ssd-balanced", "ssd"],
                 default: "ssd"
               },
               size: {
@@ -161236,9 +161312,7 @@ lies. Max 7Gi to leave room for up to 3 sidecars (security, collector, evaluatio
       properties: {
         prometheus: {
           type: "object",
-          required: [
-            "interval"
-          ],
+          required: ["interval"],
           properties: {
             interval: {
               type: "integer",
@@ -161260,9 +161334,7 @@ lies. Max 7Gi to leave room for up to 3 sidecars (security, collector, evaluatio
         },
         "open-telemetry": {
           type: "object",
-          required: [
-            "config"
-          ],
+          required: ["config"],
           properties: {
             "set-environment-variables": {
               description: "Set the Open Telemetry configuration as environment variables.",
@@ -161274,9 +161346,7 @@ lies. Max 7Gi to leave room for up to 3 sidecars (security, collector, evaluatio
                 {
                   description: "Auto configure OTEL with default values.",
                   type: "string",
-                  enum: [
-                    "auto"
-                  ]
+                  enum: ["auto"]
                 },
                 {
                   description: "OTEL configuration with custom settings.",
@@ -161307,26 +161377,14 @@ lies. Max 7Gi to leave room for up to 3 sidecars (security, collector, evaluatio
                       type: "array",
                       item: {
                         type: "string",
-                        enum: [
-                          "tracecontext",
-                          "baggage",
-                          "b3",
-                          "b3multi"
-                        ]
+                        enum: ["tracecontext", "baggage", "b3", "b3multi"]
                       },
-                      default: [
-                        "b3",
-                        "tracecontext",
-                        "baggage"
-                      ]
+                      default: ["b3", "tracecontext", "baggage"]
                     },
                     "otlp-exporter-protocol": {
                       description: "The OTLP exporter protocol to use.",
                       type: "string",
-                      enum: [
-                        "http/protobuf",
-                        "grpc"
-                      ],
+                      enum: ["http/protobuf", "grpc"],
                       default: "grpc"
                     },
                     collect: {
@@ -161334,10 +161392,7 @@ lies. Max 7Gi to leave room for up to 3 sidecars (security, collector, evaluatio
                       type: "array",
                       items: {
                         type: "string",
-                        enum: [
-                          "metrics",
-                          "traces"
-                        ]
+                        enum: ["metrics", "traces"]
                       },
                       default: ["traces"]
                     }
@@ -161367,10 +161422,7 @@ e is used.",
       title: "Protocol",
       description: "The type of protocol. Make sure to set http2 if this service is using gRPC or WebSockets",
       type: "string",
-      enum: [
-        "http",
-        "http2"
-      ]
+      enum: ["http", "http2"]
     },
     RequestTimeout: {
       title: "RequestTimeout",
@@ -161384,10 +161436,7 @@ e is used.",
       title: "Availability",
       description: "Availability to configure priority on autoscaling",
       type: "string",
-      enum: [
-        "low",
-        "high"
-      ]
+      enum: ["low", "high"]
     },
     Resources: {
       title: "Resources",
@@ -161411,9 +161460,7 @@ e is used.",
       title: "ScheduledScaling",
       description: "Scale in and out on demand",
       type: "object",
-      required: [
-        "scale-hours"
-      ],
+      required: ["scale-hours"],
       properties: {
         "scale-hours": {
           description: "A string representing the hours to be scaled out",
@@ -161442,9 +161489,7 @@ e is used.",
           description: "IAM Security settings",
           type: "object",
           additionalProperties: false,
-          required: [
-            "permission-prefix"
-          ],
+          required: ["permission-prefix"],
           properties: {
             "permission-prefix": {
               description: "IAM permission prefix",
@@ -161491,9 +161536,7 @@ elease is used.",
           description: "IAM binding Security settings",
           type: "object",
           additionalProperties: false,
-          required: [
-            "consumers"
-          ],
+          required: ["consumers"],
           properties: {
             "cloud-armor": {
               $ref: "#/definitions/CloudArmor"
@@ -161502,9 +161545,7 @@ elease is used.",
               description: "IAM service Consumers",
               type: "object",
               additionalProperties: false,
-              required: [
-                "service-accounts"
-              ],
+              required: ["service-accounts"],
               properties: {
                 "service-accounts": {
                   description: "IAM Service, user and group accounts",
@@ -161533,9 +161574,7 @@ elease is used.",
           description: "Use cloud armor policy",
           additionalProperties: false,
           type: "object",
-          required: [
-            "cloud-armor"
-          ],
+          required: ["cloud-armor"],
           properties: {
             "cloud-armor": {
               $ref: "#/definitions/CloudArmor"
@@ -161560,9 +161599,7 @@ elease is used.",
       description: "Entity conditions evaluation sidecar",
       type: "object",
       additionalProperties: false,
-      required: [
-        "enabled"
-      ],
+      required: ["enabled"],
       properties: {
         enabled: {
           description: "Enable the evaluation sidecar",
@@ -161595,10 +161632,7 @@ S client (sm://*/<name>).",
       title: "Environments",
       description: "Deploy environments",
       type: "object",
-      request: [
-        "production",
-        "staging"
-      ],
+      request: ["production", "staging"],
       properties: {
         production: {
           description: "Production environment",
@@ -161626,9 +161660,7 @@ S client (sm://*/<name>).",
       description: "Use cloud armor policy",
       type: "object",
       additionalProperties: false,
-      required: [
-        "policy-name"
-      ],
+      required: ["policy-name"],
       properties: {
         "policy-name": {
           description: "Cloud armor policy name",
@@ -161641,9 +161673,7 @@ S client (sm://*/<name>).",
       description: "CORS settings to apply on the security proxy. This settings only work with an auth-proxy",
       type: "object",
       additionalProperties: false,
-      required: [
-        "enabled"
-      ],
+      required: ["enabled"],
       properties: {
         enabled: {
           description: "Enables CORS preflight requests in the auth proxy",
@@ -161682,9 +161712,7 @@ er. It's not possible to expose the `Tenant-Id` header.",
       title: "Environment",
       description: "A deploy environment",
       type: "object",
-      required: [
-        "min-instances"
-      ],
+      required: ["min-instances"],
       properties: {
         "min-instances": {
           description: "Minimum number of instances",
@@ -161780,10 +161808,7 @@ er. It's not possible to expose the `Tenant-Id` header.",
     Labels: {
       title: "Labels",
       type: "object",
-      required: [
-        "component",
-        "product"
-      ],
+      required: ["component", "product"],
       properties: {
         component: {
           $ref: "#/definitions/Label"
@@ -161816,9 +161841,111 @@ er. It's not possible to expose the `Tenant-Id` header.",
   }
 };
 
+// cloud-deploy/src/cloudrun-job/validate.js
+var KIND = "cloudrun-job";
+var UNSUPPORTED_SETTINGS = [
+  "domain-mappings",
+  "path-mappings",
+  "traffic",
+  "canary",
+  "scaling",
+  "security",
+  "cloud-armor",
+  "min-instances",
+  "max-instances",
+  "sidecars",
+  "environments"
+];
+var CRON_FIELD = /^[0-9A-Za-z*,/?\-#LW]+$/;
+var isValidCron = /* @__PURE__ */ __name((cron) => {
+  if (typeof cron !== "string") {
+    return false;
+  }
+  const fields = cron.trim().split(/\s+/);
+  return fields.length === 5 && fields.every((f3) => CRON_FIELD.test(f3));
+}, "isValidCron");
+var isValidTimeZone = /* @__PURE__ */ __name((timeZone) => {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}, "isValidTimeZone");
+var validateCloudRunJob = /* @__PURE__ */ __name((spec) => {
+  const errors = [];
+  const job = spec[KIND];
+  for (const other of ["cloud-run", "kubernetes"]) {
+    if (spec[other]) {
+      errors.push(`${other} cannot be combined with ${KIND}`);
+    }
+  }
+  const jobKeys = job && typeof job === "object" ? Object.keys(job) : [];
+  for (const setting of UNSUPPORTED_SETTINGS) {
+    if (setting in spec) {
+      errors.push(`${setting} is not supported for ${KIND}`);
+    }
+    if (jobKeys.includes(setting)) {
+      errors.push(`${KIND}.${setting} is not supported for ${KIND}`);
+    }
+  }
+  if (!spec.labels) {
+    errors.push("labels is required");
+  }
+  if (!job || typeof job !== "object") {
+    errors.push(`${KIND} must be an object`);
+    return errors;
+  }
+  const result = (0, import_jsonschema.validate)(
+    Object.fromEntries(
+      Object.entries(job).filter(
+        ([key]) => !UNSUPPORTED_SETTINGS.includes(key)
+      )
+    ),
+    {
+      ...cloud_deploy_schema_default.definitions.CloudRunJob,
+      definitions: cloud_deploy_schema_default.definitions
+    },
+    { propertyName: KIND }
+  );
+  for (const error2 of result.errors) {
+    if (error2.name === "required") {
+      errors.push(`${KIND}.${error2.argument} is required`);
+    } else {
+      errors.push(
+        `${error2.property.replace("instance", KIND)} ${error2.message}`
+      );
+    }
+  }
+  if (job.schedule) {
+    if (job.schedule.cron !== void 0 && !isValidCron(job.schedule.cron)) {
+      const message = `${KIND}.schedule.cron must be a cron expression with five fields, got '${job.schedule.cron}'`;
+      if (!errors.some((e) => e.startsWith(`${KIND}.schedule.cron`))) {
+        errors.push(message);
+      }
+    }
+    const timeZone = job.schedule["time-zone"];
+    if (timeZone !== void 0 && !isValidTimeZone(timeZone)) {
+      errors.push(
+        `${KIND}.schedule.time-zone '${timeZone}' is not a valid time zone`
+      );
+    }
+  }
+  return errors;
+}, "validateCloudRunJob");
+
 // cloud-deploy/src/utils/service-definition.js
 var validateSchema = /* @__PURE__ */ __name((serviceFile, spec) => {
-  const result = (0, import_jsonschema.validate)(spec, cloud_deploy_schema_default, { nestedErrors: true });
+  if (spec && typeof spec === "object" && KIND in spec) {
+    const errors = validateCloudRunJob(spec);
+    if (errors.length > 0) {
+      const message = `${serviceFile} is not valid.
+${errors.join("\n")}`;
+      error(message);
+      throw new Error(message);
+    }
+  }
+  const result = (0, import_jsonschema2.validate)(spec, cloud_deploy_schema_default, { nestedErrors: true });
   if (!result.valid) {
     const message = `${serviceFile} is not valid.
 ${result.toString()}`;
@@ -161918,7 +162045,37 @@ var paths = /* @__PURE__ */ __name((paths2) => {
   return [];
 }, "paths");
 var OPERATIONS_HUB = "https://operations.retailsvc.com/ui/platform/service-manager";
+var jobComment = /* @__PURE__ */ __name((filename, deployInfo) => {
+  const comment = [...appendJson(filename, deployInfo)];
+  const { schedule } = deployInfo;
+  comment.push(
+    `Cloud Run job \`${deployInfo.serviceName}\` will be created or updated.`,
+    "",
+    "| Setting | Value |",
+    "|---|---|",
+    `| CPU | ${deployInfo.cpu} |`,
+    `| Memory | ${deployInfo.memory} |`,
+    `| Task timeout | ${deployInfo.timeout}s |`,
+    `| Max retries | ${deployInfo.maxRetries} |`,
+    `| Tasks | ${deployInfo.tasks} |`
+  );
+  if (deployInfo.parallelism !== void 0) {
+    comment.push(`| Parallelism | ${deployInfo.parallelism} |`);
+  }
+  comment.push(
+    `| Service account | \`${deployInfo.serviceAccount}\` |`,
+    `| Schedule | ${schedule ? `\`${schedule.cron}\` (${schedule.timeZone})` : "none, triggered manually"} |`,
+    "",
+    "The job is only created or updated by the deploy. It is not executed, and it is internal only with no traffic, doma\
+ins or load balancer.",
+    ""
+  );
+  return comment.join("\n");
+}, "jobComment");
 var createComment = /* @__PURE__ */ __name((filename, deployInfo) => {
+  if (deployInfo.kind === "cloudrun-job") {
+    return jobComment(filename, deployInfo);
+  }
   const comment = [...appendJson(filename, deployInfo)];
   const serviceName = `\`${deployInfo.serviceName}\``;
   if (deployInfo.updates === false) {
@@ -162091,14 +162248,14 @@ var fs18 = __toESM(require("fs"), 1);
 var path19 = __toESM(require("path"), 1);
 
 // node_modules/@actions/artifact/lib/generated/google/protobuf/timestamp.js
-var import_runtime370 = __toESM(require_commonjs(), 1);
 var import_runtime371 = __toESM(require_commonjs(), 1);
 var import_runtime372 = __toESM(require_commonjs(), 1);
 var import_runtime373 = __toESM(require_commonjs(), 1);
 var import_runtime374 = __toESM(require_commonjs(), 1);
 var import_runtime375 = __toESM(require_commonjs(), 1);
 var import_runtime376 = __toESM(require_commonjs(), 1);
-var Timestamp$Type = class extends import_runtime376.MessageType {
+var import_runtime377 = __toESM(require_commonjs(), 1);
+var Timestamp$Type = class extends import_runtime377.MessageType {
   static {
     __name(this, "Timestamp$Type");
   }
@@ -162126,7 +162283,7 @@ var Timestamp$Type = class extends import_runtime376.MessageType {
   now() {
     const msg = this.create();
     const ms2 = Date.now();
-    msg.seconds = import_runtime375.PbLong.from(Math.floor(ms2 / 1e3)).toString();
+    msg.seconds = import_runtime376.PbLong.from(Math.floor(ms2 / 1e3)).toString();
     msg.nanos = ms2 % 1e3 * 1e6;
     return msg;
   }
@@ -162134,7 +162291,7 @@ var Timestamp$Type = class extends import_runtime376.MessageType {
    * Converts a `Timestamp` to a JavaScript Date.
    */
   toDate(message) {
-    return new Date(import_runtime375.PbLong.from(message.seconds).toNumber() * 1e3 + Math.ceil(message.nanos / 1e6));
+    return new Date(import_runtime376.PbLong.from(message.seconds).toNumber() * 1e3 + Math.ceil(message.nanos / 1e6));
   }
   /**
    * Converts a JavaScript Date to a `Timestamp`.
@@ -162142,7 +162299,7 @@ var Timestamp$Type = class extends import_runtime376.MessageType {
   fromDate(date) {
     const msg = this.create();
     const ms2 = date.getTime();
-    msg.seconds = import_runtime375.PbLong.from(Math.floor(ms2 / 1e3)).toString();
+    msg.seconds = import_runtime376.PbLong.from(Math.floor(ms2 / 1e3)).toString();
     msg.nanos = ms2 % 1e3 * 1e6;
     return msg;
   }
@@ -162151,7 +162308,7 @@ var Timestamp$Type = class extends import_runtime376.MessageType {
    * in the RFC 3339 format.
    */
   internalJsonWrite(message, options) {
-    let ms2 = import_runtime375.PbLong.from(message.seconds).toNumber() * 1e3;
+    let ms2 = import_runtime376.PbLong.from(message.seconds).toNumber() * 1e3;
     if (ms2 < Date.parse("0001-01-01T00:00:00Z") || ms2 > Date.parse("9999-12-31T23:59:59Z"))
       throw new Error("Unable to encode Timestamp to JSON. Must be from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59Z inc\
 lusive.");
@@ -162175,7 +162332,7 @@ lusive.");
    */
   internalJsonRead(json, options, target) {
     if (typeof json !== "string")
-      throw new Error("Unable to parse Timestamp from JSON " + (0, import_runtime374.typeofJsonValue)(json) + ".");
+      throw new Error("Unable to parse Timestamp from JSON " + (0, import_runtime375.typeofJsonValue)(json) + ".");
     let matches = json.match(/^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:Z|\.([0-9]{3,9})Z|([+-][0-9][0-9]:[0-9][0-9]))$/);
     if (!matches)
       throw new Error("Unable to parse Timestamp from JSON. Invalid format.");
@@ -162188,7 +162345,7 @@ lusive.");
 3:59:59Z inclusive.");
     if (!target)
       target = this.create();
-    target.seconds = import_runtime375.PbLong.from(ms2 / 1e3).toString();
+    target.seconds = import_runtime376.PbLong.from(ms2 / 1e3).toString();
     target.nanos = 0;
     if (matches[7])
       target.nanos = parseInt("1" + matches[7] + "0".repeat(9 - matches[7].length)) - 1e9;
@@ -162196,9 +162353,9 @@ lusive.");
   }
   create(value) {
     const message = { seconds: "0", nanos: 0 };
-    globalThis.Object.defineProperty(message, import_runtime373.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime374.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime372.reflectionMergePartial)(this, message, value);
+      (0, import_runtime373.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162220,7 +162377,7 @@ lusive.");
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime371.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime372.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162228,26 +162385,26 @@ lusive.");
   }
   internalBinaryWrite(message, writer, options) {
     if (message.seconds !== "0")
-      writer.tag(1, import_runtime370.WireType.Varint).int64(message.seconds);
+      writer.tag(1, import_runtime371.WireType.Varint).int64(message.seconds);
     if (message.nanos !== 0)
-      writer.tag(2, import_runtime370.WireType.Varint).int32(message.nanos);
+      writer.tag(2, import_runtime371.WireType.Varint).int32(message.nanos);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime371.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime372.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var Timestamp = new Timestamp$Type();
 
 // node_modules/@actions/artifact/lib/generated/google/protobuf/wrappers.js
-var import_runtime378 = __toESM(require_commonjs(), 1);
 var import_runtime379 = __toESM(require_commonjs(), 1);
 var import_runtime380 = __toESM(require_commonjs(), 1);
 var import_runtime381 = __toESM(require_commonjs(), 1);
 var import_runtime382 = __toESM(require_commonjs(), 1);
 var import_runtime383 = __toESM(require_commonjs(), 1);
 var import_runtime384 = __toESM(require_commonjs(), 1);
-var DoubleValue$Type = class extends import_runtime384.MessageType {
+var import_runtime385 = __toESM(require_commonjs(), 1);
+var DoubleValue$Type = class extends import_runtime385.MessageType {
   static {
     __name(this, "DoubleValue$Type");
   }
@@ -162279,9 +162436,9 @@ var DoubleValue$Type = class extends import_runtime384.MessageType {
   }
   create(value) {
     const message = { value: 0 };
-    globalThis.Object.defineProperty(message, import_runtime383.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime384.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime382.reflectionMergePartial)(this, message, value);
+      (0, import_runtime383.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162299,7 +162456,7 @@ var DoubleValue$Type = class extends import_runtime384.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime381.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime382.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162307,15 +162464,15 @@ var DoubleValue$Type = class extends import_runtime384.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.value !== 0)
-      writer.tag(1, import_runtime380.WireType.Bit64).double(message.value);
+      writer.tag(1, import_runtime381.WireType.Bit64).double(message.value);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime381.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime382.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var DoubleValue = new DoubleValue$Type();
-var FloatValue$Type = class extends import_runtime384.MessageType {
+var FloatValue$Type = class extends import_runtime385.MessageType {
   static {
     __name(this, "FloatValue$Type");
   }
@@ -162347,9 +162504,9 @@ var FloatValue$Type = class extends import_runtime384.MessageType {
   }
   create(value) {
     const message = { value: 0 };
-    globalThis.Object.defineProperty(message, import_runtime383.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime384.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime382.reflectionMergePartial)(this, message, value);
+      (0, import_runtime383.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162367,7 +162524,7 @@ var FloatValue$Type = class extends import_runtime384.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime381.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime382.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162375,15 +162532,15 @@ var FloatValue$Type = class extends import_runtime384.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.value !== 0)
-      writer.tag(1, import_runtime380.WireType.Bit32).float(message.value);
+      writer.tag(1, import_runtime381.WireType.Bit32).float(message.value);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime381.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime382.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var FloatValue = new FloatValue$Type();
-var Int64Value$Type = class extends import_runtime384.MessageType {
+var Int64Value$Type = class extends import_runtime385.MessageType {
   static {
     __name(this, "Int64Value$Type");
   }
@@ -162402,7 +162559,7 @@ var Int64Value$Type = class extends import_runtime384.MessageType {
    * Encode `Int64Value` to JSON string.
    */
   internalJsonWrite(message, options) {
-    return this.refJsonWriter.scalar(import_runtime378.ScalarType.INT64, message.value, "value", false, true);
+    return this.refJsonWriter.scalar(import_runtime379.ScalarType.INT64, message.value, "value", false, true);
   }
   /**
    * Decode `Int64Value` from JSON string.
@@ -162410,15 +162567,15 @@ var Int64Value$Type = class extends import_runtime384.MessageType {
   internalJsonRead(json, options, target) {
     if (!target)
       target = this.create();
-    target.value = this.refJsonReader.scalar(json, import_runtime378.ScalarType.INT64, import_runtime379.LongType.STRING,
+    target.value = this.refJsonReader.scalar(json, import_runtime379.ScalarType.INT64, import_runtime380.LongType.STRING,
     "value");
     return target;
   }
   create(value) {
     const message = { value: "0" };
-    globalThis.Object.defineProperty(message, import_runtime383.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime384.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime382.reflectionMergePartial)(this, message, value);
+      (0, import_runtime383.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162436,7 +162593,7 @@ var Int64Value$Type = class extends import_runtime384.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime381.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime382.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162444,15 +162601,15 @@ var Int64Value$Type = class extends import_runtime384.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.value !== "0")
-      writer.tag(1, import_runtime380.WireType.Varint).int64(message.value);
+      writer.tag(1, import_runtime381.WireType.Varint).int64(message.value);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime381.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime382.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var Int64Value = new Int64Value$Type();
-var UInt64Value$Type = class extends import_runtime384.MessageType {
+var UInt64Value$Type = class extends import_runtime385.MessageType {
   static {
     __name(this, "UInt64Value$Type");
   }
@@ -162471,7 +162628,7 @@ var UInt64Value$Type = class extends import_runtime384.MessageType {
    * Encode `UInt64Value` to JSON string.
    */
   internalJsonWrite(message, options) {
-    return this.refJsonWriter.scalar(import_runtime378.ScalarType.UINT64, message.value, "value", false, true);
+    return this.refJsonWriter.scalar(import_runtime379.ScalarType.UINT64, message.value, "value", false, true);
   }
   /**
    * Decode `UInt64Value` from JSON string.
@@ -162479,15 +162636,15 @@ var UInt64Value$Type = class extends import_runtime384.MessageType {
   internalJsonRead(json, options, target) {
     if (!target)
       target = this.create();
-    target.value = this.refJsonReader.scalar(json, import_runtime378.ScalarType.UINT64, import_runtime379.LongType.STRING,
+    target.value = this.refJsonReader.scalar(json, import_runtime379.ScalarType.UINT64, import_runtime380.LongType.STRING,
     "value");
     return target;
   }
   create(value) {
     const message = { value: "0" };
-    globalThis.Object.defineProperty(message, import_runtime383.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime384.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime382.reflectionMergePartial)(this, message, value);
+      (0, import_runtime383.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162505,7 +162662,7 @@ var UInt64Value$Type = class extends import_runtime384.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime381.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime382.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162513,15 +162670,15 @@ var UInt64Value$Type = class extends import_runtime384.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.value !== "0")
-      writer.tag(1, import_runtime380.WireType.Varint).uint64(message.value);
+      writer.tag(1, import_runtime381.WireType.Varint).uint64(message.value);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime381.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime382.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var UInt64Value = new UInt64Value$Type();
-var Int32Value$Type = class extends import_runtime384.MessageType {
+var Int32Value$Type = class extends import_runtime385.MessageType {
   static {
     __name(this, "Int32Value$Type");
   }
@@ -162553,9 +162710,9 @@ var Int32Value$Type = class extends import_runtime384.MessageType {
   }
   create(value) {
     const message = { value: 0 };
-    globalThis.Object.defineProperty(message, import_runtime383.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime384.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime382.reflectionMergePartial)(this, message, value);
+      (0, import_runtime383.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162573,7 +162730,7 @@ var Int32Value$Type = class extends import_runtime384.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime381.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime382.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162581,15 +162738,15 @@ var Int32Value$Type = class extends import_runtime384.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.value !== 0)
-      writer.tag(1, import_runtime380.WireType.Varint).int32(message.value);
+      writer.tag(1, import_runtime381.WireType.Varint).int32(message.value);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime381.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime382.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var Int32Value = new Int32Value$Type();
-var UInt32Value$Type = class extends import_runtime384.MessageType {
+var UInt32Value$Type = class extends import_runtime385.MessageType {
   static {
     __name(this, "UInt32Value$Type");
   }
@@ -162621,9 +162778,9 @@ var UInt32Value$Type = class extends import_runtime384.MessageType {
   }
   create(value) {
     const message = { value: 0 };
-    globalThis.Object.defineProperty(message, import_runtime383.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime384.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime382.reflectionMergePartial)(this, message, value);
+      (0, import_runtime383.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162641,7 +162798,7 @@ var UInt32Value$Type = class extends import_runtime384.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime381.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime382.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162649,15 +162806,15 @@ var UInt32Value$Type = class extends import_runtime384.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.value !== 0)
-      writer.tag(1, import_runtime380.WireType.Varint).uint32(message.value);
+      writer.tag(1, import_runtime381.WireType.Varint).uint32(message.value);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime381.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime382.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var UInt32Value = new UInt32Value$Type();
-var BoolValue$Type = class extends import_runtime384.MessageType {
+var BoolValue$Type = class extends import_runtime385.MessageType {
   static {
     __name(this, "BoolValue$Type");
   }
@@ -162689,9 +162846,9 @@ var BoolValue$Type = class extends import_runtime384.MessageType {
   }
   create(value) {
     const message = { value: false };
-    globalThis.Object.defineProperty(message, import_runtime383.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime384.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime382.reflectionMergePartial)(this, message, value);
+      (0, import_runtime383.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162709,7 +162866,7 @@ var BoolValue$Type = class extends import_runtime384.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime381.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime382.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162717,15 +162874,15 @@ var BoolValue$Type = class extends import_runtime384.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.value !== false)
-      writer.tag(1, import_runtime380.WireType.Varint).bool(message.value);
+      writer.tag(1, import_runtime381.WireType.Varint).bool(message.value);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime381.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime382.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var BoolValue = new BoolValue$Type();
-var StringValue$Type = class extends import_runtime384.MessageType {
+var StringValue$Type = class extends import_runtime385.MessageType {
   static {
     __name(this, "StringValue$Type");
   }
@@ -162757,9 +162914,9 @@ var StringValue$Type = class extends import_runtime384.MessageType {
   }
   create(value) {
     const message = { value: "" };
-    globalThis.Object.defineProperty(message, import_runtime383.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime384.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime382.reflectionMergePartial)(this, message, value);
+      (0, import_runtime383.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162777,7 +162934,7 @@ var StringValue$Type = class extends import_runtime384.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime381.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime382.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162785,15 +162942,15 @@ var StringValue$Type = class extends import_runtime384.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.value !== "")
-      writer.tag(1, import_runtime380.WireType.LengthDelimited).string(message.value);
+      writer.tag(1, import_runtime381.WireType.LengthDelimited).string(message.value);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime381.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime382.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var StringValue = new StringValue$Type();
-var BytesValue$Type = class extends import_runtime384.MessageType {
+var BytesValue$Type = class extends import_runtime385.MessageType {
   static {
     __name(this, "BytesValue$Type");
   }
@@ -162825,9 +162982,9 @@ var BytesValue$Type = class extends import_runtime384.MessageType {
   }
   create(value) {
     const message = { value: new Uint8Array(0) };
-    globalThis.Object.defineProperty(message, import_runtime383.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime384.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime382.reflectionMergePartial)(this, message, value);
+      (0, import_runtime383.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162845,7 +163002,7 @@ var BytesValue$Type = class extends import_runtime384.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime381.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime382.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162853,10 +163010,10 @@ var BytesValue$Type = class extends import_runtime384.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.value.length)
-      writer.tag(1, import_runtime380.WireType.LengthDelimited).bytes(message.value);
+      writer.tag(1, import_runtime381.WireType.LengthDelimited).bytes(message.value);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime381.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime382.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
@@ -162864,12 +163021,12 @@ var BytesValue = new BytesValue$Type();
 
 // node_modules/@actions/artifact/lib/generated/results/api/v1/artifact.js
 var import_runtime_rpc2 = __toESM(require_commonjs2(), 1);
-var import_runtime386 = __toESM(require_commonjs(), 1);
 var import_runtime387 = __toESM(require_commonjs(), 1);
 var import_runtime388 = __toESM(require_commonjs(), 1);
 var import_runtime389 = __toESM(require_commonjs(), 1);
 var import_runtime390 = __toESM(require_commonjs(), 1);
-var CreateArtifactRequest$Type = class extends import_runtime390.MessageType {
+var import_runtime391 = __toESM(require_commonjs(), 1);
+var CreateArtifactRequest$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "CreateArtifactRequest$Type");
   }
@@ -162909,9 +163066,9 @@ var CreateArtifactRequest$Type = class extends import_runtime390.MessageType {
   }
   create(value) {
     const message = { workflowRunBackendId: "", workflowJobRunBackendId: "", name: "", version: 0 };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -162949,7 +163106,7 @@ var CreateArtifactRequest$Type = class extends import_runtime390.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -162957,27 +163114,27 @@ var CreateArtifactRequest$Type = class extends import_runtime390.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.workflowRunBackendId !== "")
-      writer.tag(1, import_runtime386.WireType.LengthDelimited).string(message.workflowRunBackendId);
+      writer.tag(1, import_runtime387.WireType.LengthDelimited).string(message.workflowRunBackendId);
     if (message.workflowJobRunBackendId !== "")
-      writer.tag(2, import_runtime386.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
+      writer.tag(2, import_runtime387.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
     if (message.name !== "")
-      writer.tag(3, import_runtime386.WireType.LengthDelimited).string(message.name);
+      writer.tag(3, import_runtime387.WireType.LengthDelimited).string(message.name);
     if (message.expiresAt)
-      Timestamp.internalBinaryWrite(message.expiresAt, writer.tag(4, import_runtime386.WireType.LengthDelimited).fork(),
+      Timestamp.internalBinaryWrite(message.expiresAt, writer.tag(4, import_runtime387.WireType.LengthDelimited).fork(),
       options).join();
     if (message.version !== 0)
-      writer.tag(5, import_runtime386.WireType.Varint).int32(message.version);
+      writer.tag(5, import_runtime387.WireType.Varint).int32(message.version);
     if (message.mimeType)
-      StringValue.internalBinaryWrite(message.mimeType, writer.tag(6, import_runtime386.WireType.LengthDelimited).fork(),
+      StringValue.internalBinaryWrite(message.mimeType, writer.tag(6, import_runtime387.WireType.LengthDelimited).fork(),
       options).join();
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var CreateArtifactRequest = new CreateArtifactRequest$Type();
-var CreateArtifactResponse$Type = class extends import_runtime390.MessageType {
+var CreateArtifactResponse$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "CreateArtifactResponse$Type");
   }
@@ -163001,9 +163158,9 @@ var CreateArtifactResponse$Type = class extends import_runtime390.MessageType {
   }
   create(value) {
     const message = { ok: false, signedUploadUrl: "" };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163025,7 +163182,7 @@ var CreateArtifactResponse$Type = class extends import_runtime390.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163033,17 +163190,17 @@ var CreateArtifactResponse$Type = class extends import_runtime390.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.ok !== false)
-      writer.tag(1, import_runtime386.WireType.Varint).bool(message.ok);
+      writer.tag(1, import_runtime387.WireType.Varint).bool(message.ok);
     if (message.signedUploadUrl !== "")
-      writer.tag(2, import_runtime386.WireType.LengthDelimited).string(message.signedUploadUrl);
+      writer.tag(2, import_runtime387.WireType.LengthDelimited).string(message.signedUploadUrl);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var CreateArtifactResponse = new CreateArtifactResponse$Type();
-var FinalizeArtifactRequest$Type = class extends import_runtime390.MessageType {
+var FinalizeArtifactRequest$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "FinalizeArtifactRequest$Type");
   }
@@ -163082,9 +163239,9 @@ var FinalizeArtifactRequest$Type = class extends import_runtime390.MessageType {
   }
   create(value) {
     const message = { workflowRunBackendId: "", workflowJobRunBackendId: "", name: "", size: "0" };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163118,7 +163275,7 @@ var FinalizeArtifactRequest$Type = class extends import_runtime390.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163126,24 +163283,24 @@ var FinalizeArtifactRequest$Type = class extends import_runtime390.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.workflowRunBackendId !== "")
-      writer.tag(1, import_runtime386.WireType.LengthDelimited).string(message.workflowRunBackendId);
+      writer.tag(1, import_runtime387.WireType.LengthDelimited).string(message.workflowRunBackendId);
     if (message.workflowJobRunBackendId !== "")
-      writer.tag(2, import_runtime386.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
+      writer.tag(2, import_runtime387.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
     if (message.name !== "")
-      writer.tag(3, import_runtime386.WireType.LengthDelimited).string(message.name);
+      writer.tag(3, import_runtime387.WireType.LengthDelimited).string(message.name);
     if (message.size !== "0")
-      writer.tag(4, import_runtime386.WireType.Varint).int64(message.size);
+      writer.tag(4, import_runtime387.WireType.Varint).int64(message.size);
     if (message.hash)
-      StringValue.internalBinaryWrite(message.hash, writer.tag(5, import_runtime386.WireType.LengthDelimited).fork(), options).
+      StringValue.internalBinaryWrite(message.hash, writer.tag(5, import_runtime387.WireType.LengthDelimited).fork(), options).
       join();
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var FinalizeArtifactRequest = new FinalizeArtifactRequest$Type();
-var FinalizeArtifactResponse$Type = class extends import_runtime390.MessageType {
+var FinalizeArtifactResponse$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "FinalizeArtifactResponse$Type");
   }
@@ -163167,9 +163324,9 @@ var FinalizeArtifactResponse$Type = class extends import_runtime390.MessageType 
   }
   create(value) {
     const message = { ok: false, artifactId: "0" };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163191,7 +163348,7 @@ var FinalizeArtifactResponse$Type = class extends import_runtime390.MessageType 
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163199,17 +163356,17 @@ var FinalizeArtifactResponse$Type = class extends import_runtime390.MessageType 
   }
   internalBinaryWrite(message, writer, options) {
     if (message.ok !== false)
-      writer.tag(1, import_runtime386.WireType.Varint).bool(message.ok);
+      writer.tag(1, import_runtime387.WireType.Varint).bool(message.ok);
     if (message.artifactId !== "0")
-      writer.tag(2, import_runtime386.WireType.Varint).int64(message.artifactId);
+      writer.tag(2, import_runtime387.WireType.Varint).int64(message.artifactId);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var FinalizeArtifactResponse = new FinalizeArtifactResponse$Type();
-var ListArtifactsRequest$Type = class extends import_runtime390.MessageType {
+var ListArtifactsRequest$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "ListArtifactsRequest$Type");
   }
@@ -163235,9 +163392,9 @@ var ListArtifactsRequest$Type = class extends import_runtime390.MessageType {
   }
   create(value) {
     const message = { workflowRunBackendId: "", workflowJobRunBackendId: "" };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163267,7 +163424,7 @@ var ListArtifactsRequest$Type = class extends import_runtime390.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163275,23 +163432,23 @@ var ListArtifactsRequest$Type = class extends import_runtime390.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.workflowRunBackendId !== "")
-      writer.tag(1, import_runtime386.WireType.LengthDelimited).string(message.workflowRunBackendId);
+      writer.tag(1, import_runtime387.WireType.LengthDelimited).string(message.workflowRunBackendId);
     if (message.workflowJobRunBackendId !== "")
-      writer.tag(2, import_runtime386.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
+      writer.tag(2, import_runtime387.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
     if (message.nameFilter)
-      StringValue.internalBinaryWrite(message.nameFilter, writer.tag(3, import_runtime386.WireType.LengthDelimited).fork(),
+      StringValue.internalBinaryWrite(message.nameFilter, writer.tag(3, import_runtime387.WireType.LengthDelimited).fork(),
       options).join();
     if (message.idFilter)
-      Int64Value.internalBinaryWrite(message.idFilter, writer.tag(4, import_runtime386.WireType.LengthDelimited).fork(),
+      Int64Value.internalBinaryWrite(message.idFilter, writer.tag(4, import_runtime387.WireType.LengthDelimited).fork(),
       options).join();
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var ListArtifactsRequest = new ListArtifactsRequest$Type();
-var ListArtifactsResponse$Type = class extends import_runtime390.MessageType {
+var ListArtifactsResponse$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "ListArtifactsResponse$Type");
   }
@@ -163303,9 +163460,9 @@ var ListArtifactsResponse$Type = class extends import_runtime390.MessageType {
   }
   create(value) {
     const message = { artifacts: [] };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163323,7 +163480,7 @@ var ListArtifactsResponse$Type = class extends import_runtime390.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163331,16 +163488,16 @@ var ListArtifactsResponse$Type = class extends import_runtime390.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     for (let i = 0; i < message.artifacts.length; i++)
-      ListArtifactsResponse_MonolithArtifact.internalBinaryWrite(message.artifacts[i], writer.tag(1, import_runtime386.WireType.
+      ListArtifactsResponse_MonolithArtifact.internalBinaryWrite(message.artifacts[i], writer.tag(1, import_runtime387.WireType.
       LengthDelimited).fork(), options).join();
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var ListArtifactsResponse = new ListArtifactsResponse$Type();
-var ListArtifactsResponse_MonolithArtifact$Type = class extends import_runtime390.MessageType {
+var ListArtifactsResponse_MonolithArtifact$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "ListArtifactsResponse_MonolithArtifact$Type");
   }
@@ -163387,9 +163544,9 @@ var ListArtifactsResponse_MonolithArtifact$Type = class extends import_runtime39
   }
   create(value) {
     const message = { workflowRunBackendId: "", workflowJobRunBackendId: "", databaseId: "0", name: "", size: "0" };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163431,7 +163588,7 @@ var ListArtifactsResponse_MonolithArtifact$Type = class extends import_runtime39
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163439,29 +163596,29 @@ var ListArtifactsResponse_MonolithArtifact$Type = class extends import_runtime39
   }
   internalBinaryWrite(message, writer, options) {
     if (message.workflowRunBackendId !== "")
-      writer.tag(1, import_runtime386.WireType.LengthDelimited).string(message.workflowRunBackendId);
+      writer.tag(1, import_runtime387.WireType.LengthDelimited).string(message.workflowRunBackendId);
     if (message.workflowJobRunBackendId !== "")
-      writer.tag(2, import_runtime386.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
+      writer.tag(2, import_runtime387.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
     if (message.databaseId !== "0")
-      writer.tag(3, import_runtime386.WireType.Varint).int64(message.databaseId);
+      writer.tag(3, import_runtime387.WireType.Varint).int64(message.databaseId);
     if (message.name !== "")
-      writer.tag(4, import_runtime386.WireType.LengthDelimited).string(message.name);
+      writer.tag(4, import_runtime387.WireType.LengthDelimited).string(message.name);
     if (message.size !== "0")
-      writer.tag(5, import_runtime386.WireType.Varint).int64(message.size);
+      writer.tag(5, import_runtime387.WireType.Varint).int64(message.size);
     if (message.createdAt)
-      Timestamp.internalBinaryWrite(message.createdAt, writer.tag(6, import_runtime386.WireType.LengthDelimited).fork(),
+      Timestamp.internalBinaryWrite(message.createdAt, writer.tag(6, import_runtime387.WireType.LengthDelimited).fork(),
       options).join();
     if (message.digest)
-      StringValue.internalBinaryWrite(message.digest, writer.tag(7, import_runtime386.WireType.LengthDelimited).fork(), options).
+      StringValue.internalBinaryWrite(message.digest, writer.tag(7, import_runtime387.WireType.LengthDelimited).fork(), options).
       join();
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var ListArtifactsResponse_MonolithArtifact = new ListArtifactsResponse_MonolithArtifact$Type();
-var GetSignedArtifactURLRequest$Type = class extends import_runtime390.MessageType {
+var GetSignedArtifactURLRequest$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "GetSignedArtifactURLRequest$Type");
   }
@@ -163492,9 +163649,9 @@ var GetSignedArtifactURLRequest$Type = class extends import_runtime390.MessageTy
   }
   create(value) {
     const message = { workflowRunBackendId: "", workflowJobRunBackendId: "", name: "" };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163520,7 +163677,7 @@ var GetSignedArtifactURLRequest$Type = class extends import_runtime390.MessageTy
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163528,19 +163685,19 @@ var GetSignedArtifactURLRequest$Type = class extends import_runtime390.MessageTy
   }
   internalBinaryWrite(message, writer, options) {
     if (message.workflowRunBackendId !== "")
-      writer.tag(1, import_runtime386.WireType.LengthDelimited).string(message.workflowRunBackendId);
+      writer.tag(1, import_runtime387.WireType.LengthDelimited).string(message.workflowRunBackendId);
     if (message.workflowJobRunBackendId !== "")
-      writer.tag(2, import_runtime386.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
+      writer.tag(2, import_runtime387.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
     if (message.name !== "")
-      writer.tag(3, import_runtime386.WireType.LengthDelimited).string(message.name);
+      writer.tag(3, import_runtime387.WireType.LengthDelimited).string(message.name);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var GetSignedArtifactURLRequest = new GetSignedArtifactURLRequest$Type();
-var GetSignedArtifactURLResponse$Type = class extends import_runtime390.MessageType {
+var GetSignedArtifactURLResponse$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "GetSignedArtifactURLResponse$Type");
   }
@@ -163557,9 +163714,9 @@ var GetSignedArtifactURLResponse$Type = class extends import_runtime390.MessageT
   }
   create(value) {
     const message = { signedUrl: "" };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163577,7 +163734,7 @@ var GetSignedArtifactURLResponse$Type = class extends import_runtime390.MessageT
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163585,15 +163742,15 @@ var GetSignedArtifactURLResponse$Type = class extends import_runtime390.MessageT
   }
   internalBinaryWrite(message, writer, options) {
     if (message.signedUrl !== "")
-      writer.tag(1, import_runtime386.WireType.LengthDelimited).string(message.signedUrl);
+      writer.tag(1, import_runtime387.WireType.LengthDelimited).string(message.signedUrl);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var GetSignedArtifactURLResponse = new GetSignedArtifactURLResponse$Type();
-var DeleteArtifactRequest$Type = class extends import_runtime390.MessageType {
+var DeleteArtifactRequest$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "DeleteArtifactRequest$Type");
   }
@@ -163624,9 +163781,9 @@ var DeleteArtifactRequest$Type = class extends import_runtime390.MessageType {
   }
   create(value) {
     const message = { workflowRunBackendId: "", workflowJobRunBackendId: "", name: "" };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163652,7 +163809,7 @@ var DeleteArtifactRequest$Type = class extends import_runtime390.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163660,19 +163817,19 @@ var DeleteArtifactRequest$Type = class extends import_runtime390.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.workflowRunBackendId !== "")
-      writer.tag(1, import_runtime386.WireType.LengthDelimited).string(message.workflowRunBackendId);
+      writer.tag(1, import_runtime387.WireType.LengthDelimited).string(message.workflowRunBackendId);
     if (message.workflowJobRunBackendId !== "")
-      writer.tag(2, import_runtime386.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
+      writer.tag(2, import_runtime387.WireType.LengthDelimited).string(message.workflowJobRunBackendId);
     if (message.name !== "")
-      writer.tag(3, import_runtime386.WireType.LengthDelimited).string(message.name);
+      writer.tag(3, import_runtime387.WireType.LengthDelimited).string(message.name);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
 var DeleteArtifactRequest = new DeleteArtifactRequest$Type();
-var DeleteArtifactResponse$Type = class extends import_runtime390.MessageType {
+var DeleteArtifactResponse$Type = class extends import_runtime391.MessageType {
   static {
     __name(this, "DeleteArtifactResponse$Type");
   }
@@ -163696,9 +163853,9 @@ var DeleteArtifactResponse$Type = class extends import_runtime390.MessageType {
   }
   create(value) {
     const message = { ok: false, artifactId: "0" };
-    globalThis.Object.defineProperty(message, import_runtime389.MESSAGE_TYPE, { enumerable: false, value: this });
+    globalThis.Object.defineProperty(message, import_runtime390.MESSAGE_TYPE, { enumerable: false, value: this });
     if (value !== void 0)
-      (0, import_runtime388.reflectionMergePartial)(this, message, value);
+      (0, import_runtime389.reflectionMergePartial)(this, message, value);
     return message;
   }
   internalBinaryRead(reader, length, options, target) {
@@ -163720,7 +163877,7 @@ var DeleteArtifactResponse$Type = class extends import_runtime390.MessageType {
             throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
           let d2 = reader.skip(wireType);
           if (u2 !== false)
-            (u2 === true ? import_runtime387.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
+            (u2 === true ? import_runtime388.UnknownFieldHandler.onRead : u2)(this.typeName, message, fieldNo, wireType,
             d2);
       }
     }
@@ -163728,12 +163885,12 @@ var DeleteArtifactResponse$Type = class extends import_runtime390.MessageType {
   }
   internalBinaryWrite(message, writer, options) {
     if (message.ok !== false)
-      writer.tag(1, import_runtime386.WireType.Varint).bool(message.ok);
+      writer.tag(1, import_runtime387.WireType.Varint).bool(message.ok);
     if (message.artifactId !== "0")
-      writer.tag(2, import_runtime386.WireType.Varint).int64(message.artifactId);
+      writer.tag(2, import_runtime387.WireType.Varint).int64(message.artifactId);
     let u2 = options.writeUnknownFields;
     if (u2 !== false)
-      (u2 == true ? import_runtime387.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
+      (u2 == true ? import_runtime388.UnknownFieldHandler.onWrite : u2)(this.typeName, message, writer);
     return writer;
   }
 };
@@ -169534,7 +169691,7 @@ var imageTag = /* @__PURE__ */ __name((monitoring = {}) => {
 }, "imageTag");
 
 // cloud-deploy/src/utils/security-cache-keys.js
-var import_jsonschema2 = __toESM(require_lib(), 1);
+var import_jsonschema3 = __toESM(require_lib(), 1);
 var import_yaml3 = __toESM(require_dist7(), 1);
 
 // cloud-deploy/src/manifests/security-sidecar.js
@@ -169598,7 +169755,42 @@ var pathMappings = /* @__PURE__ */ __name((env2) => {
   }
   return [];
 }, "pathMappings");
+var getJobInfo = /* @__PURE__ */ __name((service, projectId) => {
+  const {
+    job,
+    cpu,
+    memory,
+    timeout = 600,
+    "max-retries": maxRetries = 3,
+    parallelism,
+    tasks = 1,
+    env: env2 = {},
+    secrets = {},
+    schedule
+  } = service["cloudrun-job"];
+  return {
+    kind: "cloudrun-job",
+    serviceName: job,
+    projectID: projectId,
+    region: "europe-west1",
+    cpu,
+    memory,
+    timeout,
+    maxRetries,
+    parallelism,
+    tasks,
+    envVariables: Object.keys(env2).length + Object.keys(secrets).length,
+    serviceAccount: `${job}@${projectId}.iam.gserviceaccount.com`,
+    schedule: schedule ? { cron: schedule.cron, timeZone: schedule["time-zone"] ?? "UTC" } : void 0
+  };
+}, "getJobInfo");
 var getDeployInfo = /* @__PURE__ */ __name(async (service, projectId, bearerToken) => {
+  if ("cloudrun-job" in service) {
+    const info2 = getJobInfo(service, projectId);
+    info(`Job info for:
+${JSON.stringify(info2, null, 2)}`);
+    return info2;
+  }
   const prod = service.environments.production;
   const { security } = service;
   const {

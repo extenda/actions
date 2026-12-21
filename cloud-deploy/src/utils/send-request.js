@@ -35,6 +35,55 @@ const sendDeployRequest = async (data) => {
   return result;
 };
 
+/**
+ * Register a Cloud Run job in Service Manager. Jobs never go through the
+ * load balancer deploy.
+ */
+const sendJobRequest = async (data) => {
+  const result = await sendRequest('/cloudrun-jobs', data);
+  if (!result) {
+    throw new Error(
+      `Service Manager registration failed for Cloud Run job ${data.name}`,
+    );
+  }
+  return result;
+};
+
+/**
+ * Create or update the Cloud Scheduler job that runs a Cloud Run job.
+ * The Cloud Run jobs API is a Google API, so it needs an OAuth token.
+ */
+const sendSchedulerRequest = async ({
+  name,
+  projectId,
+  region,
+  cron,
+  timeZone,
+  serviceAccount,
+}) => {
+  const result = await sendRequest('/resources/google/scheduler', {
+    name: `${name}-trigger`,
+    type: 'scheduler',
+    projectId,
+    location: region,
+    description: `Triggers Cloud Run job ${name}`,
+    scheduler: {
+      schedule: cron,
+      timeZone,
+      body: '{}',
+      http: {
+        method: 'POST',
+        url: `https://run.googleapis.com/v2/projects/${projectId}/locations/${region}/jobs/${name}:run`,
+        authentication: { oauth: { serviceAccount } },
+      },
+    },
+  });
+  if (!result) {
+    throw new Error(`Cloud Scheduler setup failed for Cloud Run job ${name}`);
+  }
+  return result;
+};
+
 const refreshCanaryStatus = async (data) => {
   const url = `/services/revisions/canary`;
   return sendRequest(url, data);
@@ -157,5 +206,7 @@ export {
   saveVulnerabilities,
   sendDeployInfo,
   sendDeployRequest,
+  sendJobRequest,
   sendScaleSetup,
+  sendSchedulerRequest,
 };

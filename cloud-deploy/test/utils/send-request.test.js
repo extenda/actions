@@ -10,7 +10,9 @@ import {
   registerAutomaticCanary,
   sendDeployInfo,
   sendDeployRequest,
+  sendJobRequest,
   sendScaleSetup,
+  sendSchedulerRequest,
 } from '../../src/utils/send-request.js';
 
 vi.mock('@actions/core');
@@ -411,5 +413,84 @@ describe('Send request to platform api', () => {
         cancelAutomaticCanary('svc', 'p', 'r', 'sha'),
       ).rejects.toThrow('Failed to cancel automatic canary for svc: 500');
     });
+  });
+});
+
+describe('cloud run jobs', () => {
+  const schedulerData = {
+    name: 'my-job',
+    projectId: 'clan-prod-1234',
+    region: 'europe-west1',
+    cron: '0 6 * * *',
+    timeZone: 'UTC',
+    serviceAccount: 'my-job@clan-prod-1234.iam.gserviceaccount.com',
+  };
+
+  afterEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('registers a job through /cloudrun-jobs', async () => {
+    getToken.mockResolvedValueOnce('token');
+    axios.post.mockResolvedValueOnce({ status: 200 });
+    const data = { name: 'my-job', projectId: 'p', region: 'europe-west1' };
+
+    await expect(sendJobRequest(data)).resolves.toBe(true);
+
+    expect(axios.post).toHaveBeenCalledWith('/cloudrun-jobs', data, {
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token',
+      },
+    });
+  });
+
+  it('names the registration step when it fails', async () => {
+    getToken.mockResolvedValueOnce('token');
+    axios.post.mockRejectedValueOnce(new Error('500'));
+
+    await expect(sendJobRequest({ name: 'my-job' })).rejects.toThrow(
+      'Service Manager registration failed for Cloud Run job my-job',
+    );
+  });
+
+  it('creates a scheduler that runs the job with OAuth', async () => {
+    getToken.mockResolvedValueOnce('token');
+    axios.post.mockResolvedValueOnce({ status: 200 });
+
+    await sendSchedulerRequest(schedulerData);
+
+    const [url, body] = axios.post.mock.calls[0];
+    expect(url).toBe('/resources/google/scheduler');
+    expect(body).toEqual({
+      name: 'my-job-trigger',
+      type: 'scheduler',
+      projectId: 'clan-prod-1234',
+      location: 'europe-west1',
+      description: 'Triggers Cloud Run job my-job',
+      scheduler: {
+        schedule: '0 6 * * *',
+        timeZone: 'UTC',
+        body: '{}',
+        http: {
+          method: 'POST',
+          url: 'https://run.googleapis.com/v2/projects/clan-prod-1234/locations/europe-west1/jobs/my-job:run',
+          authentication: {
+            oauth: {
+              serviceAccount: 'my-job@clan-prod-1234.iam.gserviceaccount.com',
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it('names the scheduler step when it fails', async () => {
+    getToken.mockResolvedValueOnce('token');
+    axios.post.mockRejectedValueOnce(new Error('403'));
+
+    await expect(sendSchedulerRequest(schedulerData)).rejects.toThrow(
+      'Cloud Scheduler setup failed for Cloud Run job my-job',
+    );
   });
 });
