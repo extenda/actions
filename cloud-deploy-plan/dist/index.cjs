@@ -161843,7 +161843,7 @@ er. It's not possible to expose the `Tenant-Id` header.",
 
 // cloud-deploy/src/cloudrun-job/validate.js
 var KIND = "cloudrun-job";
-var UNSUPPORTED_SETTINGS = [
+var UNSUPPORTED_SETTINGS = /* @__PURE__ */ new Set([
   "domain-mappings",
   "path-mappings",
   "traffic",
@@ -161855,8 +161855,8 @@ var UNSUPPORTED_SETTINGS = [
   "max-instances",
   "sidecars",
   "environments"
-];
-var CRON_FIELD = /^[0-9A-Za-z*,/?\-#LW]+$/;
+]);
+var CRON_FIELD = /^[\w*,/?\-#]+$/;
 var isValidCron = /* @__PURE__ */ __name((cron) => {
   if (typeof cron !== "string") {
     return false;
@@ -161872,14 +161872,8 @@ var isValidTimeZone = /* @__PURE__ */ __name((timeZone) => {
     return false;
   }
 }, "isValidTimeZone");
-var validateCloudRunJob = /* @__PURE__ */ __name((spec) => {
+var unsupportedErrors = /* @__PURE__ */ __name((spec, job) => {
   const errors = [];
-  const job = spec[KIND];
-  for (const other of ["cloud-run", "kubernetes"]) {
-    if (spec[other]) {
-      errors.push(`${other} cannot be combined with ${KIND}`);
-    }
-  }
   const jobKeys = job && typeof job === "object" ? Object.keys(job) : [];
   for (const setting of UNSUPPORTED_SETTINGS) {
     if (setting in spec) {
@@ -161889,18 +161883,12 @@ var validateCloudRunJob = /* @__PURE__ */ __name((spec) => {
       errors.push(`${KIND}.${setting} is not supported for ${KIND}`);
     }
   }
-  if (!spec.labels) {
-    errors.push("labels is required");
-  }
-  if (!job || typeof job !== "object") {
-    errors.push(`${KIND} must be an object`);
-    return errors;
-  }
+  return errors;
+}, "unsupportedErrors");
+var schemaErrors = /* @__PURE__ */ __name((job) => {
   const result = (0, import_jsonschema.validate)(
     Object.fromEntries(
-      Object.entries(job).filter(
-        ([key]) => !UNSUPPORTED_SETTINGS.includes(key)
-      )
+      Object.entries(job).filter(([key]) => !UNSUPPORTED_SETTINGS.has(key))
     ),
     {
       ...cloud_deploy_schema_default.definitions.CloudRunJob,
@@ -161908,28 +161896,43 @@ var validateCloudRunJob = /* @__PURE__ */ __name((spec) => {
     },
     { propertyName: KIND }
   );
-  for (const error2 of result.errors) {
-    if (error2.name === "required") {
-      errors.push(`${KIND}.${error2.argument} is required`);
-    } else {
-      errors.push(
-        `${error2.property.replace("instance", KIND)} ${error2.message}`
-      );
-    }
+  return result.errors.map(
+    (error2) => error2.name === "required" ? `${KIND}.${error2.argument} is required` : `${error2.property.replace("inst\
+ance", KIND)} ${error2.message}`
+  );
+}, "schemaErrors");
+var scheduleErrors = /* @__PURE__ */ __name((schedule, existing) => {
+  const errors = [];
+  const { cron } = schedule;
+  const timeZone = schedule["time-zone"];
+  const cronNamed = existing.some((e) => e.startsWith(`${KIND}.schedule.cron`));
+  if (cron !== void 0 && !cronNamed && !isValidCron(cron)) {
+    errors.push(
+      `${KIND}.schedule.cron must be a cron expression with five fields, got '${cron}'`
+    );
   }
+  if (timeZone !== void 0 && !isValidTimeZone(timeZone)) {
+    errors.push(
+      `${KIND}.schedule.time-zone '${timeZone}' is not a valid time zone`
+    );
+  }
+  return errors;
+}, "scheduleErrors");
+var validateCloudRunJob = /* @__PURE__ */ __name((spec) => {
+  const job = spec[KIND];
+  const errors = ["cloud-run", "kubernetes"].filter((other) => spec[other]).map((other) => `${other} cannot be combined \
+with ${KIND}`);
+  errors.push(...unsupportedErrors(spec, job));
+  if (!spec.labels) {
+    errors.push("labels is required");
+  }
+  if (!job || typeof job !== "object") {
+    errors.push(`${KIND} must be an object`);
+    return errors;
+  }
+  errors.push(...schemaErrors(job));
   if (job.schedule) {
-    if (job.schedule.cron !== void 0 && !isValidCron(job.schedule.cron)) {
-      const message = `${KIND}.schedule.cron must be a cron expression with five fields, got '${job.schedule.cron}'`;
-      if (!errors.some((e) => e.startsWith(`${KIND}.schedule.cron`))) {
-        errors.push(message);
-      }
-    }
-    const timeZone = job.schedule["time-zone"];
-    if (timeZone !== void 0 && !isValidTimeZone(timeZone)) {
-      errors.push(
-        `${KIND}.schedule.time-zone '${timeZone}' is not a valid time zone`
-      );
-    }
+    errors.push(...scheduleErrors(job.schedule, errors));
   }
   return errors;
 }, "validateCloudRunJob");
@@ -162072,10 +162075,7 @@ ins or load balancer.",
   );
   return comment.join("\n");
 }, "jobComment");
-var createComment = /* @__PURE__ */ __name((filename, deployInfo) => {
-  if (deployInfo.kind === "cloudrun-job") {
-    return jobComment(filename, deployInfo);
-  }
+var serviceComment = /* @__PURE__ */ __name((filename, deployInfo) => {
   const comment = [...appendJson(filename, deployInfo)];
   const serviceName = `\`${deployInfo.serviceName}\``;
   if (deployInfo.updates === false) {
@@ -162141,7 +162141,9 @@ var createComment = /* @__PURE__ */ __name((filename, deployInfo) => {
   }
   comment.push("");
   return comment.join("\n");
-}, "createComment");
+}, "serviceComment");
+var createComment = /* @__PURE__ */ __name((filename, deployInfo) => deployInfo.kind === "cloudrun-job" ? jobComment(filename,
+deployInfo) : serviceComment(filename, deployInfo), "createComment");
 var create_comment_default = createComment;
 
 // cloud-deploy/src/utils/select-semver.js

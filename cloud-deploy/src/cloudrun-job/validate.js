@@ -6,7 +6,7 @@ const KIND = 'cloudrun-job';
 
 // Settings that only make sense for a service. Jobs have no HTTP traffic,
 // domains, load balancer, scaling or sidecars and are internal only.
-const UNSUPPORTED_SETTINGS = [
+const UNSUPPORTED_SETTINGS = new Set([
   'domain-mappings',
   'path-mappings',
   'traffic',
@@ -18,9 +18,9 @@ const UNSUPPORTED_SETTINGS = [
   'max-instances',
   'sidecars',
   'environments',
-];
+]);
 
-const CRON_FIELD = /^[0-9A-Za-z*,/?\-#LW]+$/;
+const CRON_FIELD = /^[\w*,/?\-#]+$/;
 
 const isValidCron = (cron) => {
   if (typeof cron !== 'string') {
@@ -39,22 +39,8 @@ const isValidTimeZone = (timeZone) => {
   }
 };
 
-/**
- * Validate a cloud-deploy.yaml that has a cloudrun-job block.
- * @param {object} spec the parsed service definition
- * @returns {string[]} error messages, empty if the definition is valid
- */
-const validateCloudRunJob = (spec) => {
+const unsupportedErrors = (spec, job) => {
   const errors = [];
-  const job = spec[KIND];
-
-  for (const other of ['cloud-run', 'kubernetes']) {
-    if (spec[other]) {
-      errors.push(`${other} cannot be combined with ${KIND}`);
-    }
-  }
-
-  // Unsupported settings, both at the top level and inside the job block.
   const jobKeys = job && typeof job === 'object' ? Object.keys(job) : [];
   for (const setting of UNSUPPORTED_SETTINGS) {
     if (setting in spec) {
@@ -64,21 +50,13 @@ const validateCloudRunJob = (spec) => {
       errors.push(`${KIND}.${setting} is not supported for ${KIND}`);
     }
   }
-  if (!spec.labels) {
-    errors.push('labels is required');
-  }
-  if (!job || typeof job !== 'object') {
-    errors.push(`${KIND} must be an object`);
-    return errors;
-  }
+  return errors;
+};
 
-  // Everything else in the block is checked against the job schema, which
-  // names the offending field in each message.
+const schemaErrors = (job) => {
   const result = validate(
     Object.fromEntries(
-      Object.entries(job).filter(
-        ([key]) => !UNSUPPORTED_SETTINGS.includes(key),
-      ),
+      Object.entries(job).filter(([key]) => !UNSUPPORTED_SETTINGS.has(key)),
     ),
     {
       ...jsonSchema.definitions.CloudRunJob,
@@ -86,29 +64,52 @@ const validateCloudRunJob = (spec) => {
     },
     { propertyName: KIND },
   );
-  for (const error of result.errors) {
-    if (error.name === 'required') {
-      errors.push(`${KIND}.${error.argument} is required`);
-    } else {
-      errors.push(
-        `${error.property.replace('instance', KIND)} ${error.message}`,
-      );
-    }
-  }
+  return result.errors.map((error) =>
+    error.name === 'required'
+      ? `${KIND}.${error.argument} is required`
+      : `${error.property.replace('instance', KIND)} ${error.message}`,
+  );
+};
 
+const scheduleErrors = (schedule, existing) => {
+  const errors = [];
+  const { cron } = schedule;
+  const timeZone = schedule['time-zone'];
+  const cronNamed = existing.some((e) => e.startsWith(`${KIND}.schedule.cron`));
+  if (cron !== undefined && !cronNamed && !isValidCron(cron)) {
+    errors.push(
+      `${KIND}.schedule.cron must be a cron expression with five fields, got '${cron}'`,
+    );
+  }
+  if (timeZone !== undefined && !isValidTimeZone(timeZone)) {
+    errors.push(
+      `${KIND}.schedule.time-zone '${timeZone}' is not a valid time zone`,
+    );
+  }
+  return errors;
+};
+
+/**
+ * Validate a cloud-deploy.yaml that has a cloudrun-job block.
+ * @param {object} spec the parsed service definition
+ * @returns {string[]} error messages, empty if the definition is valid
+ */
+const validateCloudRunJob = (spec) => {
+  const job = spec[KIND];
+  const errors = ['cloud-run', 'kubernetes']
+    .filter((other) => spec[other])
+    .map((other) => `${other} cannot be combined with ${KIND}`);
+  errors.push(...unsupportedErrors(spec, job));
+  if (!spec.labels) {
+    errors.push('labels is required');
+  }
+  if (!job || typeof job !== 'object') {
+    errors.push(`${KIND} must be an object`);
+    return errors;
+  }
+  errors.push(...schemaErrors(job));
   if (job.schedule) {
-    if (job.schedule.cron !== undefined && !isValidCron(job.schedule.cron)) {
-      const message = `${KIND}.schedule.cron must be a cron expression with five fields, got '${job.schedule.cron}'`;
-      if (!errors.some((e) => e.startsWith(`${KIND}.schedule.cron`))) {
-        errors.push(message);
-      }
-    }
-    const timeZone = job.schedule['time-zone'];
-    if (timeZone !== undefined && !isValidTimeZone(timeZone)) {
-      errors.push(
-        `${KIND}.schedule.time-zone '${timeZone}' is not a valid time zone`,
-      );
-    }
+    errors.push(...scheduleErrors(job.schedule, errors));
   }
   return errors;
 };

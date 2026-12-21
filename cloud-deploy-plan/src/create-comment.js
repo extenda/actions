@@ -113,10 +113,7 @@ const jobComment = (filename, deployInfo) => {
   return comment.join('\n');
 };
 
-const createComment = (filename, deployInfo) => {
-  if (deployInfo.kind === 'cloudrun-job') {
-    return jobComment(filename, deployInfo);
-  }
+const serviceComment = (filename, deployInfo) => {
   const comment = [...appendJson(filename, deployInfo)];
   const serviceName = `\`${deployInfo.serviceName}\``;
 
@@ -191,4 +188,10 @@ const createComment = (filename, deployInfo) => {
 
   return comment.join('\n');
 };
+
+const createComment = (filename, deployInfo) =>
+  deployInfo.kind === 'cloudrun-job'
+    ? jobComment(filename, deployInfo)
+    : serviceComment(filename, deployInfo);
+
 export default createComment;

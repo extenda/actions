@@ -19,7 +19,7 @@ const secretName = (value, projectID) => {
   return name;
 };
 
-const splitEnv = (env = {}, secrets = {}, projectID) => {
+const splitEnv = (projectID, env = {}, secrets = {}) => {
   const plain = {};
   const secret = {};
   for (const [key, value] of Object.entries(env)) {
@@ -56,7 +56,7 @@ const buildDeployArgs = (job, image, projectID, labels) => {
     parallelism,
     tasks = 1,
   } = job;
-  const { plain, secret } = splitEnv(job.env, job.secrets, projectID);
+  const { plain, secret } = splitEnv(projectID, job.env, job.secrets);
 
   const args = [
     'run',
