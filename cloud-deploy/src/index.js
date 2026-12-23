@@ -3,6 +3,7 @@ import { setupGcloud, withGcloud } from 'setup-gcloud/src/index.js';
 
 import projectInfo from '../../cloud-run/src/project-info.js';
 import { failIfNotTrunkBased } from '../../utils/src/index.js';
+import { deployCloudRunJob } from './cloudrun-job/index.js';
 import buildManifest from './manifests/build-manifest.js';
 import { imageTag as collectorVersion } from './manifests/collector-sidecar.js';
 import deploy from './manifests/deploy.js';
@@ -51,6 +52,23 @@ const action = async () => {
 
   const { project: clanName, env } = projectInfo(projectID);
 
+  const deployYaml = loadServiceDefinition(serviceFile);
+
+  // Cloud Run jobs have a separate code path: no certificates, canary,
+  // manifests, scaling or load balancer.
+  if (deployYaml['cloudrun-job']) {
+    const jobImage = await getImageWithSha256(userImage);
+    core.info(`Provided image ${userImage} resolved to ${jobImage}`);
+    await deployCloudRunJob({
+      deployYaml,
+      image: jobImage,
+      projectID,
+      env,
+      serviceAccountKey: serviceAccountKeyCICD,
+    });
+    return;
+  }
+
   const [
     http2Certificate,
     internalHttpsCertificateKey,
@@ -82,7 +100,6 @@ const action = async () => {
     ),
   ]);
 
-  const deployYaml = loadServiceDefinition(serviceFile);
   const {
     'cloud-run': cloudrun,
     kubernetes,

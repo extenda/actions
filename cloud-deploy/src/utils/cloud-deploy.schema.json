@@ -16,17 +16,11 @@
       "$ref": "#/definitions/Environments"
     }
   },
-  "required": [
-    "security",
-    "labels",
-    "environments"
-  ],
+  "required": ["labels"],
   "oneOf": [
     {
       "title": "CloudRun",
-      "required": [
-        "cloud-run"
-      ],
+      "required": ["cloud-run", "security", "environments"],
       "properties": {
         "cloud-run": {
           "$ref": "#/definitions/CloudRun"
@@ -35,28 +29,124 @@
     },
     {
       "title": "Kubernetes",
-      "required": [
-        "kubernetes"
-      ],
+      "required": ["kubernetes", "security", "environments"],
       "properties": {
         "kubernetes": {
           "$ref": "#/definitions/Kubernetes"
         }
       }
+    },
+    {
+      "title": "CloudRunJob",
+      "required": ["cloudrun-job"],
+      "properties": {
+        "cloudrun-job": {
+          "$ref": "#/definitions/CloudRunJob"
+        }
+      }
     }
   ],
   "definitions": {
+    "CloudRunJob": {
+      "title": "CloudRunJob",
+      "description": "Managed Cloud Run job. Jobs have no HTTP traffic, domains or load balancer and are internal only. The job runs as the service account <job>@<project>.iam.gserviceaccount.com.",
+      "type": "object",
+      "required": ["job", "cpu", "memory"],
+      "properties": {
+        "job": {
+          "description": "Job name",
+          "type": "string",
+          "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$"
+        },
+        "cpu": {
+          "description": "Number of CPU cores per task",
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 8
+        },
+        "memory": {
+          "description": "Amount of memory per task",
+          "type": "string",
+          "pattern": "^[0-9]+(M|G)i$"
+        },
+        "timeout": {
+          "description": "Task timeout in seconds",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 600
+        },
+        "max-retries": {
+          "description": "Maximum number of retries per failed task",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "default": 3
+        },
+        "parallelism": {
+          "description": "Number of tasks that may run in parallel",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "tasks": {
+          "description": "Number of tasks to run per execution",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "default": 1
+        },
+        "env": {
+          "title": "EnvVars",
+          "description": "Environment variables. Use sm://*/secret-name to read a value from Secret Manager in the deploying project.",
+          "type": "object",
+          "patternProperties": {
+            "^[A-Z0-9_]+$": {
+              "title": "EnvVar",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "secrets": {
+          "title": "Secrets",
+          "description": "Secrets exposed as environment variables. Maps an environment variable name to a secret name in the deploying project.",
+          "type": "object",
+          "patternProperties": {
+            "^[A-Z0-9_]+$": {
+              "title": "SecretName",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "schedule": {
+          "title": "JobSchedule",
+          "description": "Trigger the job from Cloud Scheduler. Without a schedule the job is only triggered manually.",
+          "type": "object",
+          "required": ["cron"],
+          "properties": {
+            "cron": {
+              "description": "Unix cron expression with five fields, e.g. '0 6 * * *'",
+              "type": "string",
+              "pattern": "^\\S+(\\s+\\S+){4}$"
+            },
+            "time-zone": {
+              "description": "IANA time zone, e.g. Europe/Stockholm",
+              "type": "string",
+              "default": "UTC"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "CloudRun": {
       "title": "CloudRun",
       "description": "Managed Cloud Run service",
       "type": "object",
-      "required": [
-        "service",
-        "resources",
-        "protocol",
-        "scaling",
-        "traffic"
-      ],
+      "required": ["service", "resources", "protocol", "scaling", "traffic"],
       "properties": {
         "service": {
           "$ref": "#/definitions/ServiceName"
@@ -74,9 +164,7 @@
           "title": "ScalingCloudRun",
           "description": "Scaling settings for Cloud Run",
           "type": "object",
-          "required": [
-            "concurrency"
-          ],
+          "required": ["concurrency"],
           "properties": {
             "concurrency": {
               "description": "Concurrent number of requests that an instance can handle.",
@@ -97,9 +185,7 @@
           "title": "TrafficCloudRun",
           "description": "Traffic settings for Cloud Run",
           "type": "object",
-          "required": [
-            "static-egress-ip"
-          ],
+          "required": ["static-egress-ip"],
           "properties": {
             "serve-traffic": {
               "description": "Deploy revision with or without traffic",
@@ -179,7 +265,7 @@
         "request-logs": {
           "description": "Configure which request logs to use (if any).",
           "type": "object",
-          "required": [ "cloud-run" ],
+          "required": ["cloud-run"],
           "properties": {
             "cloud-run": {
               "description": "Enable cloud-run request logs. The logs for 429 and 5xx requests are always logged, even if disabled.",
@@ -205,13 +291,7 @@
       "title": "Kubernetes",
       "description": "A kubernetes service",
       "type": "object",
-      "required": [
-        "service",
-        "type",
-        "resources",
-        "protocol",
-        "scaling"
-      ],
+      "required": ["service", "type", "resources", "protocol", "scaling"],
       "properties": {
         "service": {
           "$ref": "#/definitions/ServiceName"
@@ -219,10 +299,7 @@
         "type": {
           "description": "The type of service",
           "type": "string",
-          "enum": [
-            "Deployment",
-            "StatefulSet"
-          ]
+          "enum": ["Deployment", "StatefulSet"]
         },
         "resources": {
           "allOf": [
@@ -325,19 +402,12 @@
             "title": "Volume",
             "description": "A volume mount",
             "type": "object",
-            "required": [
-              "size",
-              "mount-path"
-            ],
+            "required": ["size", "mount-path"],
             "properties": {
               "disk-type": {
                 "description": "The disk type",
                 "type": "string",
-                "enum": [
-                  "hdd",
-                  "ssd-balanced",
-                  "ssd"
-                ],
+                "enum": ["hdd", "ssd-balanced", "ssd"],
                 "default": "ssd"
               },
               "size": {
@@ -359,7 +429,7 @@
         "request-logs": {
           "description": "Configure which request logs to use (if any).",
           "type": "object",
-          "required": [ "load-balancer" ],
+          "required": ["load-balancer"],
           "properties": {
             "load-balancer": {
               "description": "Enable load balancer request logs. The logs will be enabled with 1.0 sample rate.",
@@ -382,9 +452,7 @@
       "properties": {
         "prometheus": {
           "type": "object",
-          "required": [
-            "interval"
-          ],
+          "required": ["interval"],
           "properties": {
             "interval": {
               "type": "integer",
@@ -406,9 +474,7 @@
         },
         "open-telemetry": {
           "type": "object",
-          "required": [
-            "config"
-          ],
+          "required": ["config"],
           "properties": {
             "set-environment-variables": {
               "description": "Set the Open Telemetry configuration as environment variables.",
@@ -420,9 +486,7 @@
                 {
                   "description": "Auto configure OTEL with default values.",
                   "type": "string",
-                  "enum": [
-                    "auto"
-                  ]
+                  "enum": ["auto"]
                 },
                 {
                   "description": "OTEL configuration with custom settings.",
@@ -453,26 +517,14 @@
                       "type": "array",
                       "item": {
                         "type": "string",
-                        "enum": [
-                          "tracecontext",
-                          "baggage",
-                          "b3",
-                          "b3multi"
-                        ]
+                        "enum": ["tracecontext", "baggage", "b3", "b3multi"]
                       },
-                      "default": [
-                        "b3",
-                        "tracecontext",
-                        "baggage"
-                      ]
+                      "default": ["b3", "tracecontext", "baggage"]
                     },
                     "otlp-exporter-protocol": {
                       "description": "The OTLP exporter protocol to use.",
                       "type": "string",
-                      "enum": [
-                        "http/protobuf",
-                        "grpc"
-                      ],
+                      "enum": ["http/protobuf", "grpc"],
                       "default": "grpc"
                     },
                     "collect": {
@@ -480,10 +532,7 @@
                       "type": "array",
                       "items": {
                         "type": "string",
-                        "enum": [
-                          "metrics",
-                          "traces"
-                        ]
+                        "enum": ["metrics", "traces"]
                       },
                       "default": ["traces"]
                     }
@@ -512,10 +561,7 @@
       "title": "Protocol",
       "description": "The type of protocol. Make sure to set http2 if this service is using gRPC or WebSockets",
       "type": "string",
-      "enum": [
-        "http",
-        "http2"
-      ]
+      "enum": ["http", "http2"]
     },
     "RequestTimeout": {
       "title": "RequestTimeout",
@@ -529,10 +575,7 @@
       "title": "Availability",
       "description": "Availability to configure priority on autoscaling",
       "type": "string",
-      "enum": [
-        "low",
-        "high"
-      ]
+      "enum": ["low", "high"]
     },
     "Resources": {
       "title": "Resources",
@@ -556,9 +599,7 @@
       "title": "ScheduledScaling",
       "description": "Scale in and out on demand",
       "type": "object",
-      "required": [
-        "scale-hours"
-      ],
+      "required": ["scale-hours"],
       "properties": {
         "scale-hours": {
           "description": "A string representing the hours to be scaled out",
@@ -587,9 +628,7 @@
           "description": "IAM Security settings",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "permission-prefix"
-          ],
+          "required": ["permission-prefix"],
           "properties": {
             "permission-prefix": {
               "description": "IAM permission prefix",
@@ -635,9 +674,7 @@
           "description": "IAM binding Security settings",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "consumers"
-          ],
+          "required": ["consumers"],
           "properties": {
             "cloud-armor": {
               "$ref": "#/definitions/CloudArmor"
@@ -646,9 +683,7 @@
               "description": "IAM service Consumers",
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "service-accounts"
-              ],
+              "required": ["service-accounts"],
               "properties": {
                 "service-accounts": {
                   "description": "IAM Service, user and group accounts",
@@ -677,9 +712,7 @@
           "description": "Use cloud armor policy",
           "additionalProperties": false,
           "type": "object",
-          "required": [
-            "cloud-armor"
-          ],
+          "required": ["cloud-armor"],
           "properties": {
             "cloud-armor": {
               "$ref": "#/definitions/CloudArmor"
@@ -704,9 +737,7 @@
       "description": "Entity conditions evaluation sidecar",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "enabled"
-      ],
+      "required": ["enabled"],
       "properties": {
         "enabled": {
           "description": "Enable the evaluation sidecar",
@@ -735,10 +766,7 @@
       "title": "Environments",
       "description": "Deploy environments",
       "type": "object",
-      "request": [
-        "production",
-        "staging"
-      ],
+      "request": ["production", "staging"],
       "properties": {
         "production": {
           "description": "Production environment",
@@ -766,9 +794,7 @@
       "description": "Use cloud armor policy",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "policy-name"
-      ],
+      "required": ["policy-name"],
       "properties": {
         "policy-name": {
           "description": "Cloud armor policy name",
@@ -781,9 +807,7 @@
       "description": "CORS settings to apply on the security proxy. This settings only work with an auth-proxy",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "enabled"
-      ],
+      "required": ["enabled"],
       "properties": {
         "enabled": {
           "description": "Enables CORS preflight requests in the auth proxy",
@@ -819,9 +843,7 @@
       "title": "Environment",
       "description": "A deploy environment",
       "type": "object",
-      "required": [
-        "min-instances"
-      ],
+      "required": ["min-instances"],
       "properties": {
         "min-instances": {
           "description": "Minimum number of instances",
@@ -917,10 +939,7 @@
     "Labels": {
       "title": "Labels",
       "type": "object",
-      "required": [
-        "component",
-        "product"
-      ],
+      "required": ["component", "product"],
       "properties": {
         "component": {
           "$ref": "#/definitions/Label"

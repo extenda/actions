@@ -2160,5 +2160,25 @@ must respect the following conditions
 
 **Description:** A deploy environment
 
+## Cloud Run job
+
+A top-level `cloudrun-job` block (`CloudDeploy > oneOf > CloudRunJob`) deploys a Cloud Run job.
+It is an alternative to `cloud-run` and `kubernetes`. `security` and `environments` are not required, and
+settings that only apply to services are rejected with `<setting> is not supported for cloudrun-job`.
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `job` | string | Yes | Job name. The job runs as `<job>@<project>.iam.gserviceaccount.com` |
+| `cpu` | number (0.25 to 8) | Yes | CPU cores per task |
+| `memory` | string (`512Mi`, `1Gi`) | Yes | Memory per task |
+| `timeout` | integer (1 to 86400) | No | Task timeout in seconds. Default 600 |
+| `max-retries` | integer (0 to 10) | No | Retries per failed task. Default 3 |
+| `parallelism` | integer (1 to 1000) | No | Tasks running in parallel |
+| `tasks` | integer (1 to 10000) | No | Tasks per execution. Default 1 |
+| `env` | object | No | Environment variables. `sm://*/name` values are read from Secret Manager |
+| `secrets` | object | No | Environment variable name to secret name |
+| `schedule.cron` | string | Yes, with `schedule` | Cron expression with five fields |
+| `schedule.time-zone` | string | No | IANA time zone. Default UTC |
+
 ----------------------------------------------------------------------------------------------------------------------------
 Generated using [json-schema-for-humans](https://github.com/coveooss/json-schema-for-humans) on 2026-10-19 at 08:47:12 +0200

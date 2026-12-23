@@ -82,7 +82,38 @@ const paths = (paths) => {
 const OPERATIONS_HUB =
   'https://operations.retailsvc.com/ui/platform/service-manager';
 
-const createComment = (filename, deployInfo) => {
+const jobComment = (filename, deployInfo) => {
+  const comment = [...appendJson(filename, deployInfo)];
+  const { schedule } = deployInfo;
+  comment.push(
+    `Cloud Run job \`${deployInfo.serviceName}\` will be created or updated.`,
+    '',
+    '| Setting | Value |',
+    '|---|---|',
+    `| CPU | ${deployInfo.cpu} |`,
+    `| Memory | ${deployInfo.memory} |`,
+    `| Task timeout | ${deployInfo.timeout}s |`,
+    `| Max retries | ${deployInfo.maxRetries} |`,
+    `| Tasks | ${deployInfo.tasks} |`,
+  );
+  if (deployInfo.parallelism !== undefined) {
+    comment.push(`| Parallelism | ${deployInfo.parallelism} |`);
+  }
+  comment.push(
+    `| Service account | \`${deployInfo.serviceAccount}\` |`,
+    `| Schedule | ${
+      schedule
+        ? `\`${schedule.cron}\` (${schedule.timeZone})`
+        : 'none, triggered manually'
+    } |`,
+    '',
+    'The job is only created or updated by the deploy. It is not executed, and it is internal only with no traffic, domains or load balancer.',
+    '',
+  );
+  return comment.join('\n');
+};
+
+const serviceComment = (filename, deployInfo) => {
   const comment = [...appendJson(filename, deployInfo)];
   const serviceName = `\`${deployInfo.serviceName}\``;
 
@@ -157,4 +188,10 @@ const createComment = (filename, deployInfo) => {
 
   return comment.join('\n');
 };
+
+const createComment = (filename, deployInfo) =>
+  deployInfo.kind === 'cloudrun-job'
+    ? jobComment(filename, deployInfo)
+    : serviceComment(filename, deployInfo);
+
 export default createComment;

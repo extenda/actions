@@ -50,7 +50,47 @@ const pathMappings = (env) => {
   return [];
 };
 
+// A Cloud Run job has no domains, traffic or load balancer, so there is no
+// deploy info to fetch from the platform API. Describe the job from the file.
+const getJobInfo = (service, projectId) => {
+  const {
+    job,
+    cpu,
+    memory,
+    timeout = 600,
+    'max-retries': maxRetries = 3,
+    parallelism,
+    tasks = 1,
+    env = {},
+    secrets = {},
+    schedule,
+  } = service['cloudrun-job'];
+  return {
+    kind: 'cloudrun-job',
+    serviceName: job,
+    projectID: projectId,
+    region: 'europe-west1',
+    cpu,
+    memory,
+    timeout,
+    maxRetries,
+    parallelism,
+    tasks,
+    envVariables: Object.keys(env).length + Object.keys(secrets).length,
+    serviceAccount: `${job}@${projectId}.iam.gserviceaccount.com`,
+    schedule: schedule
+      ? { cron: schedule.cron, timeZone: schedule['time-zone'] ?? 'UTC' }
+      : undefined,
+  };
+};
+
 const getDeployInfo = async (service, projectId, bearerToken) => {
+  if ('cloudrun-job' in service) {
+    const info = getJobInfo(service, projectId);
+    core.info(`Job info for:\n${JSON.stringify(info, null, 2)}`);
+    return info;
+  }
+
   const prod = service.environments.production;
 
   const { security } = service;

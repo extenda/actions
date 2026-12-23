@@ -145,3 +145,39 @@ test('It keeps the CAUTION when canary is disabled', () => {
   });
   expect(comment).toContain('> [!CAUTION]');
 });
+
+const jobInfo = {
+  kind: 'cloudrun-job',
+  serviceName: 'my-job',
+  cpu: 1,
+  memory: '512Mi',
+  timeout: 600,
+  maxRetries: 3,
+  tasks: 1,
+  serviceAccount: 'my-job@clan-prod-1234.iam.gserviceaccount.com',
+};
+
+test('It shows a cloudrun-job with its schedule and no traffic or canary notices', () => {
+  const comment = createComment('cloud-deploy.yaml', {
+    ...jobInfo,
+    parallelism: 2,
+    schedule: { cron: '0 6 * * *', timeZone: 'UTC' },
+  });
+
+  expect(comment).toContain(
+    'Cloud Run job `my-job` will be created or updated',
+  );
+  expect(comment).toContain('`0 6 * * *` (UTC)');
+  expect(comment).toContain('| Parallelism | 2 |');
+  expect(comment).not.toContain('[!CAUTION]');
+  expect(comment).not.toContain('[!NOTE]');
+  expect(comment).not.toContain('Traffic');
+  expect(comment).not.toContain('canary');
+});
+
+test('It shows a cloudrun-job without a schedule', () => {
+  const comment = createComment('cloud-deploy.yaml', jobInfo);
+
+  expect(comment).toContain('none, triggered manually');
+  expect(comment).not.toContain('Parallelism');
+});

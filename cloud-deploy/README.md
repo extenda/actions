@@ -1,9 +1,10 @@
 # cloud-deploy
 
 This is a GitHub Action to deploy a service with [Cloud Deploy](https://cloud.google.com/sdk/gcloud/reference/deploy).
-It supports three types of deployment targets
+It supports these types of deployment targets
 
   * Managed Cloud Run
+  * Cloud Run jobs
   * Kubernetes Deployment
   * Kubernetes StatefulSet
 
@@ -1179,6 +1180,55 @@ environments:
 
 **Note:** StatefulSets maintain a sticky identity for each pod. If a pod is rescheduled, it maintains
 the same name and persistent volume.
+
+### Cloud Run jobs
+
+A Cloud Run job runs to completion instead of serving requests. Jobs are internal only and have no HTTP traffic,
+domains, load balancer, canary or scaling. Use a top-level `cloudrun-job` block instead of `cloud-run` or `kubernetes`.
+
+```yaml
+cloudrun-job:
+  job: nightly-export        # Job name. Required.
+  cpu: 1                     # CPU per task. Required.
+  memory: 512Mi              # Memory per task. Required.
+  timeout: 900               # Task timeout in seconds. Default 600.
+  max-retries: 1             # Retries per failed task. Default 3.
+  parallelism: 2             # Tasks running in parallel. Optional.
+  tasks: 4                   # Tasks per execution. Default 1.
+  env:
+    LOG_LEVEL: info
+    DATABASE_URL: sm://*/database-url   # Secret Manager secret in the deploying project
+  secrets:
+    API_KEY: api-key         # Environment variable name: secret name
+  schedule:                  # Optional. Without it the job is only triggered manually.
+    cron: "0 6 * * *"        # Unix cron expression with five fields
+    time-zone: Europe/Stockholm   # Default UTC
+
+labels:
+  component: exporter
+  product: my-product
+```
+
+How it works:
+
+  * The job is created or updated with `gcloud run jobs deploy` on staging and prod, in `europe-west1`.
+    The deploy never executes the job.
+  * The image comes from the `image` input of the action and is scanned as for services.
+  * The job runs as the service account `<job>@<project>.iam.gserviceaccount.com`. It is not a setting.
+    The account must exist and be allowed to run the job, see the prerequisites below.
+  * On prod the job is registered in Service Manager with type `cloudrun-job`. With `schedule`, a Cloud Scheduler
+    job named `<job>-trigger` is created or updated. It calls the Cloud Run jobs API with an OAuth token for the
+    job service account. Staging only gets the job deploy, as the platform API exists only in prod.
+  * `labels` is required. `security` and `environments` are not used and are rejected.
+  * Settings that only make sense for a service (`domain-mappings`, `path-mappings`, `traffic`, `canary`,
+    `scaling`, `security`, `cloud-armor`) fail validation with `<setting> is not supported for cloudrun-job`.
+    A missing required field and an invalid `schedule.cron` fail validation and name the field.
+  * If the job deploy, the Service Manager registration or the Cloud Scheduler call fails, the pipeline fails with
+    an error that names the step.
+  * `cloud-deploy-plan` shows the job in the plan comment, without traffic or canary notices.
+
+Prerequisites (tf-infra-gcp): create a service account named after the job with permission to run Cloud Run jobs
+(for example `roles/run.invoker`). The job runs as this account and Cloud Scheduler uses it to trigger the job.
 
 ### Sidecars
 
