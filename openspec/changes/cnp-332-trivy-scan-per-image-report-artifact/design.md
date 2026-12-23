@@ -22,7 +22,8 @@ Two names that collide after sanitising share one artifact; this is documented, 
 The installed `@actions/artifact` is ^6.3.1; its `uploadArtifact` options are only `retentionDays` and `compressionLevel`, so there is no overwrite option.
 Outcome: call `deleteArtifact(name)` for the derived name only, inside the existing try/catch, then `uploadArtifact`.
 The delete is best-effort and not atomic, so parallel jobs that share a name can still race.
-If the delete fails and the upload then fails on the duplicate name, the report is lost and only a warning is logged.
+A delete failure is swallowed (`core.debug` only, as today) because it fails on every first scan; the upload still runs.
+If the delete failed and the upload then fails on the duplicate name, the report is lost and only the upload-failure warning, with the name, is logged.
 Different names never touch each other.
 The implementer confirms the option list against the installed version and records any difference here.
 

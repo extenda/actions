@@ -4,7 +4,7 @@
 When `upload-report` is true (default), `trivy-scan` SHALL upload `.trivy/report.json` with 7 days retention as an artifact named after the scanned image: `trivy-report-<image name>`.
 The image name is the last `/` segment of the image reference without tag and digest.
 When `report-name` is set, its value SHALL be the full artifact name instead.
-Every character not allowed in artifact names (`"`, `:`, `<`, `>`, `|`, `*`, `?`, `\`, `/`, line breaks) SHALL be replaced with `-`.
+Every character not allowed in artifact names (`"`, `:`, `<`, `>`, `|`, `*`, `?`, `\`, `/`, tab, line breaks) SHALL be replaced with `-`.
 An existing artifact of the same name SHALL be replaced and artifacts of other names SHALL NOT be touched.
 `report-name` SHALL be trimmed, and a blank value SHALL count as unset.
 When the sanitised name is empty, `trivy-report-image` SHALL be used.
@@ -57,6 +57,10 @@ Parallel scans that end up with the same name (images with the same last path se
 - **WHEN** two images produce the same sanitised name
 - **THEN** they share one artifact, as documented
 
-#### Scenario: Delete or upload fails
-- **WHEN** the delete or the upload throws
+#### Scenario: Delete fails
+- **WHEN** the delete throws (for example because no artifact of that name exists yet)
+- **THEN** the error is swallowed (debug only) and the upload still runs
+
+#### Scenario: Upload fails
+- **WHEN** the upload throws
 - **THEN** a warning including the artifact name is logged and the action result is unchanged
