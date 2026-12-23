@@ -2,20 +2,36 @@
 
 Pure exported helper `reportArtifactName(image, reportName)` in `trivy-scan/src/index.js`:
 
-1. If `reportName` is non-empty, the base is `reportName`.
-2. Otherwise take the last `/` segment of `image` (so `host:5000/app:1.2` yields `app:1.2`), cut at `@` (digest), then at the first `:` (tag), and prefix `trivy-report-`.
-3. Replace every `"`, `:`, `<`, `>`, `|`, `*`, `?`, `\`, `/`, `\r`, `\n` with `-`.
-4. If the image name is empty, use `trivy-report-image`, so the fixed name `trivy-report` is never used.
+1. Trim `reportName`; a blank value counts as unset.
+2. If `reportName` is set, the name is `reportName` as is (no prefix).
+3. Otherwise take the last `/` segment of `image` (so `host:5000/app:1.2` yields `app:1.2`), cut at the first `@` (digest), then at the first `:` (tag), and prefix `trivy-report-`.
+   `name:tag@sha256:...` therefore yields `name`.
+   If the image name is empty, use `trivy-report-image`.
+4. Replace every `"`, `:`, `<`, `>`, `|`, `*`, `?`, `\`, `/`, `\r`, `\n` and `\t` with `-`.
+5. If the result is empty or only `-` characters, use `trivy-report-image`.
+   This applies to a `report-name` that sanitises to nothing too.
+6. Case is kept.
+   No length cap is applied; the toolkit validates the name and an over-long name fails the upload, which only warns.
+   A test covers one long name.
+
+`report-name` has no effect when `upload-report` is false.
+Two names that collide after sanitising share one artifact; this is documented, not prevented.
 
 ## Replacing a repeated scan
 
-`@actions/artifact` (^6.3.1) is the toolkit client; to be confirmed against the installed version when implementing.
-If `uploadArtifact` has no overwrite option, call `deleteArtifact(name)` for the derived name only (errors ignored, as today), then upload.
-If it has one, use it and drop the delete.
-Different names never touch each other, so parallel jobs do not race.
+The installed `@actions/artifact` is ^6.3.1; its `uploadArtifact` options are only `retentionDays` and `compressionLevel`, so there is no overwrite option.
+Outcome: call `deleteArtifact(name)` for the derived name only, inside the existing try/catch, then `uploadArtifact`.
+The delete is best-effort and not atomic, so parallel jobs that share a name can still race.
+If the delete fails and the upload then fails on the duplicate name, the report is lost and only a warning is logged.
+Different names never touch each other.
+The implementer confirms the option list against the installed version and records any difference here.
+
+## Logging
+
+`core.info` states the artifact name before uploading, and the failure warning includes the name.
 
 ## Plumbing
 
 `trivy()` gets a `reportName` option and passes the image to `uploadJsonReport(scanResult, name)`; `action()` reads `report-name`.
-`cloud-deploy` is unchanged (uploads off).
-`trivy-scan/dist` is committed and is rebuilt with the repo build script, not edited by hand.
+`cloud-deploy` code is unchanged (uploads off), but its committed `dist/index.cjs` bundles trivy-scan and is rebuilt.
+All dists are rebuilt with `.scripts/build-all-workspaces.js`, not edited by hand.

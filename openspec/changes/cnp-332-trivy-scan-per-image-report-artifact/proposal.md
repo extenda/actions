@@ -9,7 +9,13 @@ In a matrix of parallel jobs the delete-and-upload races: in `extenda/hiiretail-
 - The artifact is named `trivy-report-<image name>`: the last `/` segment of the image, tag and digest removed, characters not allowed in artifact names (`" : < > | * ? \ /`, line breaks) replaced with `-`.
 - New optional input `report-name`: used as the full artifact name (same character replacement, no prefix).
 - Only the artifact of the same name is replaced; the shared delete of `trivy-report` is removed.
-- README and the `upload-report` description in `action.yml` document the name, `report-name` and the limitation that images with the same last path segment share an artifact.
+- The upload logs the artifact name, and the failure warning includes it.
+- README and the `upload-report` description in `action.yml` document the name, `report-name`, a rename note (`trivy-report` becomes `trivy-report-<image>`) and the limitations: parallel scans that end up with the same name share one artifact and can still race.
+  This covers images with the same last path segment and the same image scanned in parallel legs (per tag, architecture or matrix entry).
+  Each needs a distinct `report-name`, for example `report-name: trivy-report-${{ matrix.arch }}`.
+- `trivy-scan/dist` and `cloud-deploy/dist` (which bundles trivy-scan) are rebuilt.
 
-Out of scope: `cloud-deploy` (uploads off), the deprecated `trivy-report` action, other repositories, making names unique for same-last-segment images (use `report-name`).
-No known workflow downloads the artifact as `trivy-report`, so the rename breaks no consumer.
+Decision (settled by the platform): document the limitation only; no unique suffix and no conflict failure, to keep the name predictable.
+
+Out of scope: cloud-deploy behaviour (uploads off), the deprecated `trivy-report` action, other repositories.
+Consumers: the ticket states no workflow in the organisation downloads this artifact as `trivy-report`; only this repo was checked here, so the rename note in the README covers anyone else.
