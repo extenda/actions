@@ -45,17 +45,11 @@ const logFindingsToJobLog = (scanResult) => {
  * @param reportName - Optional override for the full artifact name
  * @return {string}
  */
-const reportArtifactName = (image, reportName) => {
-  const override = (reportName ?? '').trim();
-  let name = override;
-  if (!override) {
-    const segment = String(image ?? '')
-      .split('/')
-      .pop();
-    const imageName = segment.split('@')[0].split(':')[0];
-    name = imageName ? `${REPORT_ARTIFACT_PREFIX}${imageName}` : '';
-  }
-  const safe = name.replaceAll(/["<>:|*?\\/\r\n\t]/g, '-');
+const reportArtifactName = (image, reportName = '') => {
+  const imageName = image.split('/').pop().split('@')[0].split(':')[0];
+  const base =
+    reportName.trim() || (imageName && REPORT_ARTIFACT_PREFIX + imageName);
+  const safe = (base || '').replaceAll(/["<>:|*?\\/\r\n\t]/g, '-');
   return /^-*$/.test(safe) ? REPORT_FALLBACK_NAME : safe;
 };
 

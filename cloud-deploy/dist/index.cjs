@@ -172755,15 +172755,10 @@ var logFindingsToJobLog = /* @__PURE__ */ __name((scanResult) => {
   info(text);
   endGroup();
 }, "logFindingsToJobLog");
-var reportArtifactName = /* @__PURE__ */ __name((image, reportName) => {
-  const override = (reportName ?? "").trim();
-  let name = override;
-  if (!override) {
-    const segment = String(image ?? "").split("/").pop();
-    const imageName = segment.split("@")[0].split(":")[0];
-    name = imageName ? `${REPORT_ARTIFACT_PREFIX}${imageName}` : "";
-  }
-  const safe = name.replaceAll(/["<>:|*?\\/\r\n\t]/g, "-");
+var reportArtifactName = /* @__PURE__ */ __name((image, reportName = "") => {
+  const imageName = image.split("/").pop().split("@")[0].split(":")[0];
+  const base = reportName.trim() || imageName && REPORT_ARTIFACT_PREFIX + imageName;
+  const safe = (base || "").replaceAll(/["<>:|*?\\/\r\n\t]/g, "-");
   return /^-*$/.test(safe) ? REPORT_FALLBACK_NAME : safe;
 }, "reportArtifactName");
 var uploadJsonReport = /* @__PURE__ */ __name(async (scanResult, name) => {
