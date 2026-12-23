@@ -73,10 +73,18 @@ inputs:
     default: 'true'
   upload-report:
     description: >
-      Upload the JSON report as the workflow artifact `trivy-report` (7 days retention), so it can be read through
-      the GitHub API. An existing `trivy-report` in the same run is replaced.
+      Upload the JSON report as the workflow artifact `trivy-report-<image name>` (7 days retention), so it can be
+      read through the GitHub API. The image name is the last path segment of the image without tag and digest.
+      A repeated scan with the same artifact name in the same run replaces its own report; other reports are kept.
+      Images with the same last path segment share a name, use `report-name` to separate them.
     required: false
     default: 'true'
+  report-name:
+    description: >
+      The full artifact name of the uploaded JSON report, replacing `trivy-report-<image name>`. Characters not
+      allowed in artifact names are replaced with `-`. Only used when `upload-report` is true.
+    required: false
+    default: ''
 outputs:
   spdx-sbom:
     description: The generated SPDX SBOM file.

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { withGcloud } from '../../setup-gcloud/src/index.js';
 import notifySlack from '../../slack-notify/src/slack-notify.js';
 import authenticateDocker from '../src/docker-auth.js';
-import action from '../src/index.js';
+import action, { reportArtifactName } from '../src/index.js';
 import { writeTrivyJobSummary as trivyJobSummary } from '../src/trivy-report.js';
 import trivyScan from '../src/trivy-scan.js';
 import uploadSbom from '../src/upload-sbom.js';
@@ -41,14 +41,19 @@ const setInput = (
   attestationKeyUri = '',
   logFindings = false,
   uploadReport = false,
+  image = 'ubuntu',
+  reportName = '',
+  cvss = '',
 ) => {
   core.getInput
-    .mockReturnValueOnce('ubuntu') // image
+    .mockReturnValueOnce(image) // image
     .mockReturnValueOnce('sa') // service-account-key
     .mockReturnValueOnce('latest') // trivy-version
     .mockReturnValueOnce('CRITICAL,HIGH') // severity
     .mockReturnValueOnce('5m0s') // timeout
-    .mockReturnValueOnce(attestationKeyUri); // sbom-attestation-key-uri
+    .mockReturnValueOnce(attestationKeyUri) // sbom-attestation-key-uri
+    .mockReturnValueOnce(cvss) // cvss-score-threshold
+    .mockReturnValueOnce(reportName); // report-name
   core.getBooleanInput
     .mockReturnValueOnce(false) // ignore-unfixed
     .mockReturnValueOnce(failOnVulnerabilities) // fail-on-vulnerabilities
@@ -136,10 +141,7 @@ test('Action runs with vulnerabilities found and no notifications', async () => 
 });
 
 test('Action runs with vulnerabilities found and notifications enabled', async () => {
-  setInput(true, true);
-
-  // cvss-score-threshold
-  core.getInput.mockReturnValueOnce('7.0');
+  setInput(true, true, false, '', false, false, 'ubuntu', '', '7.0');
 
   trivyScan.mockResolvedValueOnce({
     success: false,
@@ -261,7 +263,7 @@ describe('findings in the job log and report artifact', () => {
     expect(core.info).toHaveBeenCalledWith(TEXT);
     expect(core.endGroup).toHaveBeenCalledTimes(2);
     expect(uploadArtifact).toHaveBeenCalledWith(
-      'trivy-report',
+      'trivy-report-ubuntu',
       [path.join(dir, 'report.json')],
       '.',
       { retentionDays: 7 },
@@ -289,7 +291,7 @@ describe('findings in the job log and report artifact', () => {
     scan(TEXT);
     deleteArtifact.mockRejectedValueOnce(new Error('not found'));
     await action();
-    expect(deleteArtifact).toHaveBeenCalledWith('trivy-report');
+    expect(deleteArtifact).toHaveBeenCalledWith('trivy-report-ubuntu');
     expect(uploadArtifact).toHaveBeenCalled();
     expect(core.warning).not.toHaveBeenCalled();
   });
@@ -300,8 +302,76 @@ describe('findings in the job log and report artifact', () => {
     uploadArtifact.mockRejectedValueOnce(new Error('already exists'));
     await action();
     expect(core.warning).toHaveBeenCalledWith(
-      'Failed to upload Trivy report artifact: already exists',
+      'Failed to upload Trivy report artifact trivy-report-ubuntu: already exists',
     );
+  });
+
+  test('different images keep their own artifact', async () => {
+    setInput(
+      false,
+      false,
+      false,
+      '',
+      false,
+      true,
+      'eu.gcr.io/p/payment-adyen:1',
+    );
+    scan(TEXT);
+    await action();
+    authenticateDocker.mockResolvedValueOnce(0);
+    setInput(
+      false,
+      false,
+      false,
+      '',
+      false,
+      true,
+      'eu.gcr.io/p/payment-nets:1',
+    );
+    scan(TEXT);
+    await action();
+    expect(deleteArtifact.mock.calls.map((c) => c[0])).toEqual([
+      'trivy-report-payment-adyen',
+      'trivy-report-payment-nets',
+    ]);
+    expect(uploadArtifact.mock.calls.map((c) => c[0])).toEqual([
+      'trivy-report-payment-adyen',
+      'trivy-report-payment-nets',
+    ]);
+  });
+
+  test('a repeated scan of the same image replaces its own report', async () => {
+    for (const tag of ['1', '2']) {
+      authenticateDocker.mockResolvedValueOnce(0);
+      setInput(false, false, false, '', false, true, `host:5000/app:${tag}`);
+      scan(TEXT);
+      await action();
+    }
+    expect(deleteArtifact.mock.calls.map((c) => c[0])).toEqual([
+      'trivy-report-app',
+      'trivy-report-app',
+    ]);
+    expect(uploadArtifact.mock.calls.map((c) => c[0])).toEqual([
+      'trivy-report-app',
+      'trivy-report-app',
+    ]);
+  });
+
+  test('report-name overrides the artifact name', async () => {
+    setInput(false, false, false, '', false, true, 'ubuntu', 'my:report');
+    scan(TEXT);
+    await action();
+    expect(deleteArtifact).toHaveBeenCalledWith('my-report');
+    expect(uploadArtifact.mock.calls[0][0]).toBe('my-report');
+  });
+
+  test('a failing delete is swallowed and the upload still runs', async () => {
+    setInput(false, false, false, '', false, true);
+    scan(TEXT);
+    deleteArtifact.mockRejectedValueOnce(new Error('not found'));
+    await action();
+    expect(uploadArtifact).toHaveBeenCalledTimes(1);
+    expect(core.warning).not.toHaveBeenCalled();
   });
 
   test('findings are logged before the fail-on-vulnerabilities error', async () => {
@@ -310,5 +380,43 @@ describe('findings in the job log and report artifact', () => {
     await expect(action()).rejects.toThrow('Vulnerabilities with CVSS');
     expect(core.startGroup).toHaveBeenCalledWith('Trivy findings');
     expect(uploadArtifact).toHaveBeenCalled();
+  });
+});
+
+describe('reportArtifactName', () => {
+  test.each([
+    [
+      'eu.gcr.io/proj/payment-adyen:1.2.3',
+      undefined,
+      'trivy-report-payment-adyen',
+    ],
+    ['eu.gcr.io/proj/app@sha256:abc', undefined, 'trivy-report-app'],
+    ['host:5000/app@sha256:abc', undefined, 'trivy-report-app'],
+    ['host:5000/app:1.2', undefined, 'trivy-report-app'],
+    ['host:5000/app', undefined, 'trivy-report-app'],
+    ['name:tag@sha256:abc', undefined, 'trivy-report-name'],
+    ['ubuntu', undefined, 'trivy-report-ubuntu'],
+    ['gcr.io/p/MyApp:1', undefined, 'trivy-report-MyApp'],
+    [
+      'gcr.io/p/a"b<c>d|e*f?g\\h\ti:1',
+      undefined,
+      'trivy-report-a-b-c-d-e-f-g-h-i',
+    ],
+    ['gcr.io/p/app:1', 'custom', 'custom'],
+    ['gcr.io/p/app:1', ' custom:name ', 'custom-name'],
+    ['gcr.io/p/app:1', 'a/b\r\nc', 'a-b--c'],
+    ['gcr.io/p/app:1', '', 'trivy-report-app'],
+    ['gcr.io/p/app:1', '   ', 'trivy-report-app'],
+    ['gcr.io/p/:1', undefined, 'trivy-report-image'],
+    ['gcr.io/p/app:1', '///', 'trivy-report-image'],
+    ['reg-a.io/x/app:1', undefined, 'trivy-report-app'],
+    ['reg-b.io/y/app:2', undefined, 'trivy-report-app'],
+  ])('%s with report-name %j gives %s', (image, reportName, expected) => {
+    expect(reportArtifactName(image, reportName)).toBe(expected);
+  });
+
+  test('a very long name is kept as is', () => {
+    const long = 'a'.repeat(300);
+    expect(reportArtifactName(`r/${long}:1`)).toBe(`trivy-report-${long}`);
   });
 });

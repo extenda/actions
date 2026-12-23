@@ -167776,7 +167776,8 @@ __name(uploadSbom, "uploadSbom");
 // trivy-scan/src/index.js
 var DEFAULT_ATTESTATION_KEY_URI = "gcpkms://projects/platform-prod-2481/locations/europe-west1/keyRings/sbom-keyring/cry\
 ptoKeys/sbom-attestor-key/cryptoKeyVersions/1";
-var REPORT_ARTIFACT_NAME = "trivy-report";
+var REPORT_ARTIFACT_PREFIX = "trivy-report-";
+var REPORT_FALLBACK_NAME = "trivy-report-image";
 var REPORT_RETENTION_DAYS = 7;
 var logFindingsToJobLog = /* @__PURE__ */ __name((scanResult) => {
   const textPath = scanResult.report?.text;
@@ -167790,7 +167791,18 @@ var logFindingsToJobLog = /* @__PURE__ */ __name((scanResult) => {
   info(text);
   endGroup();
 }, "logFindingsToJobLog");
-var uploadJsonReport = /* @__PURE__ */ __name(async (scanResult) => {
+var reportArtifactName = /* @__PURE__ */ __name((image, reportName) => {
+  const override = (reportName ?? "").trim();
+  let name = override;
+  if (!override) {
+    const segment = String(image ?? "").split("/").pop();
+    const imageName = segment.split("@")[0].split(":")[0];
+    name = imageName ? `${REPORT_ARTIFACT_PREFIX}${imageName}` : "";
+  }
+  const safe = name.replaceAll(/["<>:|*?\\/\r\n\t]/g, "-");
+  return /^-*$/.test(safe) ? REPORT_FALLBACK_NAME : safe;
+}, "reportArtifactName");
+var uploadJsonReport = /* @__PURE__ */ __name(async (scanResult, name) => {
   const jsonPath = scanResult.report?.json;
   if (!jsonPath || !import_node_fs11.default.existsSync(jsonPath)) {
     warning("Trivy JSON report not found, skipping report upload.");
@@ -167799,15 +167811,18 @@ var uploadJsonReport = /* @__PURE__ */ __name(async (scanResult) => {
   try {
     const client2 = new DefaultArtifactClient();
     try {
-      await client2.deleteArtifact(REPORT_ARTIFACT_NAME);
+      await client2.deleteArtifact(name);
     } catch {
-      debug(`No earlier ${REPORT_ARTIFACT_NAME} artifact to replace.`);
+      debug(`No earlier ${name} artifact to replace.`);
     }
-    await client2.uploadArtifact(REPORT_ARTIFACT_NAME, [jsonPath], ".", {
+    info(`Uploading Trivy report artifact ${name}`);
+    await client2.uploadArtifact(name, [jsonPath], ".", {
       retentionDays: REPORT_RETENTION_DAYS
     });
   } catch (err) {
-    warning(`Failed to upload Trivy report artifact: ${err.message}`);
+    warning(
+      `Failed to upload Trivy report artifact ${name}: ${err.message}`
+    );
   }
 }, "uploadJsonReport");
 var trivy = /* @__PURE__ */ __name(async (serviceAccountKey, image, {
@@ -167821,7 +167836,8 @@ var trivy = /* @__PURE__ */ __name(async (serviceAccountKey, image, {
   uploadSbomArtifacts = false,
   attestationKeyUri = DEFAULT_ATTESTATION_KEY_URI,
   logFindings = false,
-  uploadReport = false
+  uploadReport = false,
+  reportName = ""
 } = {}) => with_gcloud_default(serviceAccountKey, async () => {
   await authenticateDocker(image);
   startGroup(`Scanning image ${image} with Trivy...`);
@@ -167841,7 +167857,7 @@ var trivy = /* @__PURE__ */ __name(async (serviceAccountKey, image, {
     logFindingsToJobLog(scanResult);
   }
   if (uploadReport) {
-    await uploadJsonReport(scanResult);
+    await uploadJsonReport(scanResult, reportArtifactName(image, reportName));
   }
   if (uploadSbomArtifacts) {
     await uploadSbom(
@@ -167889,6 +167905,7 @@ var action5 = /* @__PURE__ */ __name(async () => {
   const attestationKeyUri = getInput("sbom-attestation-key-uri");
   const resolvedAttestationKeyUri = attestationKeyUri === "none" ? null : attestationKeyUri || void 0;
   const scoreThreshold = getInput("cvss-score-threshold");
+  const reportName = getInput("report-name");
   await trivy(serviceAccountKey, image, {
     version: version4,
     severity,
@@ -167901,6 +167918,7 @@ var action5 = /* @__PURE__ */ __name(async () => {
     uploadSbomArtifacts,
     logFindings,
     uploadReport,
+    reportName,
     attestationKeyUri: resolvedAttestationKeyUri
   });
 }, "action");

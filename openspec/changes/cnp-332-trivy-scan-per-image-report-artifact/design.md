@@ -36,3 +36,5 @@ The implementer confirms the option list against the installed version and recor
 `trivy()` gets a `reportName` option and passes the image to `uploadJsonReport(scanResult, name)`; `action()` reads `report-name`.
 `cloud-deploy` code is unchanged (uploads off), but its committed `dist/index.cjs` bundles trivy-scan and is rebuilt.
 All dists are rebuilt with `.scripts/build-all-workspaces.js`, not edited by hand.
+
+Confirmed against the installed `@actions/artifact`: no `overwrite` option in `UploadArtifactOptions`, so delete-then-upload stands.
