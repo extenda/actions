@@ -6,7 +6,7 @@ In a matrix of parallel jobs the delete-and-upload races: in `extenda/hiiretail-
 
 ## What Changes
 
-- The artifact is named `trivy-report-<image name>`: the last `/` segment of the image, tag and digest removed, characters not allowed in artifact names (`" : < > | * ? \ /`, line breaks) replaced with `-`.
+- The artifact is named `trivy-report-<image name>`: the last `/` segment of the image, tag and digest removed, characters not allowed in artifact names (`" : < > | * ? \ /`, tab, line breaks) replaced with `-`.
 - New optional input `report-name`: used as the full artifact name (same character replacement, no prefix).
 - Only the artifact of the same name is replaced; the shared delete of `trivy-report` is removed.
 - The upload logs the artifact name, and the failure warning includes it.
