@@ -96,7 +96,7 @@
     "@actions/github": "^9.1.1",
     "@actions/io": "^3.0.2",
     "@actions/tool-cache": "4.0.0",
-    "axios": "^1.21.0",
+    "axios": "^1.23.0",
     "axios-retry": "^4.5.0",
     "fast-glob": "^3.3.3",
     "js-yaml": "^5.5.0",
